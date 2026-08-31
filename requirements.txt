@@ -1,0 +1,13 @@
+# Notebook runtime
+jupyterlab>=4.2,<5
+ipykernel>=6.29,<7
+
+# MIA baseline
+torch>=2.2
+transformers>=4.48,<6
+datasets>=3.0,<5
+numpy>=1.26,<3
+pandas>=2.2,<4
+scikit-learn>=1.4,<2
+matplotlib>=3.8,<4
+tqdm>=4.66,<5
