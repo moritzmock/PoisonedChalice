@@ -51,6 +51,9 @@ data = data[0:3]
 tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
 model = AutoModelForCausalLM.from_pretrained(MODEL_ID, dtype=DTYPE).to(DEVICE).eval()
 
+# function header needs to stay
+# only this function is to modified to use the model for scoring
+# no additional input allowed
 @torch.inference_mode()
 def membership_score(function):
     tokens = tokenizer(
