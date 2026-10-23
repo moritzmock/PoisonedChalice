@@ -14,8 +14,11 @@
 
 set -euo pipefail
 
-# Override values with: sbatch --export=ALL,PC_PROJECT_ROOT=/path,... <file>
+# Code defaults to the directory from which sbatch is invoked. Storage, the
+# environment, Hugging Face cache, and results remain under PC_PROJECT_ROOT.
+# Override values with: sbatch --export=ALL,PC_CODE_ROOT=/path,... <file>
 PC_PROJECT_ROOT="${PC_PROJECT_ROOT:-/data/users/momock/PoisonedChalice}"
+PC_CODE_ROOT="${PC_CODE_ROOT:-${SLURM_SUBMIT_DIR:-/home/clusterusers/momock/PoisonedChalice}}"
 PC_VENV_PATH="${PC_VENV_PATH:-${PC_PROJECT_ROOT}/env}"
 PC_HF_HOME="${PC_HF_HOME:-${PC_PROJECT_ROOT}/data/huggingface}"
 PC_OUTPUT_PATH="${PC_OUTPUT_PATH:-${PC_PROJECT_ROOT}/data/results/loss_baseline/${SLURM_JOB_ID}}"
@@ -28,7 +31,12 @@ PC_DTYPE="${PC_DTYPE:-bfloat16}"
 PC_SEED="${PC_SEED:-42}"
 
 mkdir -p "$PC_HF_HOME" "$PC_OUTPUT_PATH"
-cd "$PC_PROJECT_ROOT"
+if [[ ! -f "$PC_CODE_ROOT/loss_baseline.py" ]]; then
+    echo "Python program not found: $PC_CODE_ROOT/loss_baseline.py" >&2
+    echo "Submit from the directory containing loss_baseline.py or set PC_CODE_ROOT." >&2
+    exit 1
+fi
+cd "$PC_CODE_ROOT"
 
 module purge
 module load python/3.10.8-gcc-12.1.0-linux-ubuntu22.04-zen2
@@ -47,7 +55,8 @@ export OMP_NUM_THREADS="$SLURM_CPUS_PER_TASK"
 
 echo "Job ID:       $SLURM_JOB_ID"
 echo "Host:         $(hostname)"
-echo "Project:      $PC_PROJECT_ROOT"
+echo "Code:         $PC_CODE_ROOT"
+echo "Storage:      $PC_PROJECT_ROOT"
 echo "Environment:  $PC_VENV_PATH"
 echo "Dataset:      $PC_DATASET_ID"
 echo "Language:     $PC_LANGUAGE"
@@ -62,7 +71,7 @@ python --version
 python -c 'import sys; assert sys.version_info[:2] == (3, 10), sys.version'
 python -c 'import torch; print(f"PyTorch: {torch.__version__}"); print(f"PyTorch CUDA runtime: {torch.version.cuda}"); print(f"CUDA available: {torch.cuda.is_available()}"); assert torch.cuda.is_available(), "PyTorch cannot access the allocated GPU"; print(f"GPU: {torch.cuda.get_device_name(0)}")'
 
-srun python -u loss_baseline.py \
+srun python -u "$PC_CODE_ROOT/loss_baseline.py" \
     --dataset-id "$PC_DATASET_ID" \
     --language "$PC_LANGUAGE" \
     --split "$PC_SPLIT" \
