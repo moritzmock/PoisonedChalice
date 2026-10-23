@@ -29,7 +29,7 @@ from loss_baseline import (
     write_json,
 )
 
-DEFAULT_REFERENCE_MODEL_ID = "bigcode/starcoderbase-1b"
+DEFAULT_REFERENCE_MODEL_ID = "Salesforce/codegen-350M-multi"
 
 
 def reference_normalized_score(target_loss: float, reference_loss: float) -> float:
