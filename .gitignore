@@ -7,12 +7,15 @@ artifacts/
 !loss_threshold.py
 !min_k_loss.py
 !reference_loss.py
+!loss_ablation.py
 !run_loss_baseline.sbatch
 !run_loss_threshold.sbatch
 !run_min_k_loss.batch
 !run_reference_loss.batch
+!run_loss_ablation.batch
 !tests/
 !tests/test_loss_experiments.py
 !tests/test_advanced_loss_experiments.py
+!tests/test_loss_ablation.py
 *err
 *out
