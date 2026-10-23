@@ -1,0 +1,13 @@
+.venv/
+.ipynb_checkpoints/
+__pycache__/
+artifacts/
+*
+!loss_baseline.py
+!loss_threshold.py
+!run_loss_baseline.sbatch
+!run_loss_threshold.sbatch
+!tests/
+!tests/test_loss_experiments.py
+*err
+*out
