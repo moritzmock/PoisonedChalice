@@ -64,7 +64,7 @@ echo "Output:       $PC_OUTPUT_PATH"
 nvidia-smi
 python --version
 python -c 'import sys; assert sys.version_info[:2] == (3, 10), sys.version'
-python -c 'import torch; print(f"PyTorch: {torch.__version__}"); print(f"PyTorch CUDA runtime: {torch.version.cuda}"); print(f"CUDA available: {torch.cuda.is_available()}"); assert torch.cuda.is_available(), "PyTorch cannot access the allocated GPU"; assert torch.version.cuda and torch.version.cuda.startswith("11.8"), f"Expected a CUDA 11.8 PyTorch build, got {torch.version.cuda}"'
+python -c 'import torch; print(f"PyTorch: {torch.__version__}"); print(f"PyTorch CUDA runtime: {torch.version.cuda}"); print(f"CUDA available: {torch.cuda.is_available()}"); assert torch.cuda.is_available(), "PyTorch cannot access the allocated GPU"; print(f"GPU: {torch.cuda.get_device_name(0)}")'
 
 srun python -u loss_threshold.py \
     --dataset-id "$PC_DATASET_ID" \
