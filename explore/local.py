@@ -181,6 +181,30 @@ def load_inputs(cache_dir=None):
     return nlbse, python
 
 
+def check_cuda_compatibility():
+    """Launch a tiny kernel before downloads to check the allocated GPU."""
+    if not torch.cuda.is_available():
+        raise RuntimeError("PyTorch cannot access the allocated GPU")
+    name = torch.cuda.get_device_name(0)
+    major, minor = torch.cuda.get_device_capability(0)
+    print(f"PyTorch: {torch.__version__}; CUDA runtime: {torch.version.cuda}", flush=True)
+    print(f"GPU: {name}; compute capability: {major}.{minor}; "
+          f"compiled architectures: {torch.cuda.get_arch_list()}", flush=True)
+    try:
+        # Availability and memory copies can succeed even without usable kernels.
+        torch.ones(1, device="cuda").add_(1)
+        torch.cuda.synchronize()
+    except RuntimeError as error:
+        raise RuntimeError(
+            f"CUDA kernel check failed on {name} (compute capability {major}.{minor}) "
+            f"with torch {torch.__version__}: {error}. "
+            "For a V100, install the CUDA 12.6 build in the cluster environment: "
+            'python -m pip install --force-reinstall "torch==2.14.1+cu126" '
+            "--index-url https://download.pytorch.org/whl/cu126"
+        ) from error
+    print("CUDA kernel check passed", flush=True)
+
+
 def main(argv=None):
     global DEVICE, DTYPE, MAX_LENGTH, MODEL_ID, MODEL_REVISION, tokenizer, model
 
@@ -218,6 +242,8 @@ def main(argv=None):
     MAX_LENGTH = args.max_length
     MODEL_ID, MODEL_REVISION = args.model_id, args.model_revision
 
+    if DEVICE.type == "cuda":
+        check_cuda_compatibility()
     nlbse, python = load_inputs(args.cache_dir)
     allocations = prepare_allocations(nlbse, python)
     print("Verified: 270 unique inputs; each person has 30 MAT, 30 vulnerable, "

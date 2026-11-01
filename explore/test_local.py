@@ -1,10 +1,13 @@
 import csv
 import copy
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+from explore import local
 from explore.local import GROUPS, PEOPLE, prepare_allocations, run_experiment
 
 
@@ -202,6 +205,83 @@ class ExperimentOutputTests(unittest.TestCase):
                 )
 
         self.assertEqual(allocations, original)
+
+
+class CudaCompatibilityTests(unittest.TestCase):
+    def make_torch(self):
+        fake_torch = Mock()
+        fake_torch.__version__ = "2.14.1+cu130"
+        fake_torch.version.cuda = "13.0"
+        fake_torch.device.return_value.type = "cuda"
+        fake_torch.cuda.is_available.return_value = True
+        fake_torch.cuda.get_device_name.return_value = "Tesla V100-SXM2-32GB"
+        fake_torch.cuda.get_device_capability.return_value = (7, 0)
+        fake_torch.cuda.get_arch_list.return_value = ["sm_80", "sm_90"]
+        return fake_torch
+
+    def test_unavailable_cuda_fails_without_launching_gpu_work(self):
+        fake_torch = self.make_torch()
+        fake_torch.cuda.is_available.return_value = False
+
+        with patch("explore.local.torch", fake_torch):
+            with self.assertRaisesRegex(RuntimeError, "PyTorch cannot access"):
+                local.check_cuda_compatibility()
+
+        fake_torch.ones.assert_not_called()
+        fake_torch.cuda.synchronize.assert_not_called()
+
+    def test_missing_v100_kernels_preserve_cause_and_explain_compatible_install(self):
+        for failure_stage in ("launch", "synchronize"):
+            with self.subTest(failure_stage=failure_stage):
+                fake_torch = self.make_torch()
+                failure = RuntimeError("CUDA error: no kernel image is available")
+                if failure_stage == "launch":
+                    fake_torch.ones.return_value.add_.side_effect = failure
+                else:
+                    fake_torch.cuda.synchronize.side_effect = failure
+
+                with patch("explore.local.torch", fake_torch), redirect_stdout(StringIO()):
+                    with self.assertRaises(RuntimeError) as caught:
+                        local.check_cuda_compatibility()
+
+                message = str(caught.exception)
+                self.assertIs(caught.exception.__cause__, failure)
+                self.assertIn("V100", message)
+                self.assertIn("7.0", message)
+                self.assertIn("2.14.1+cu130", message)
+                self.assertIn("pip", message)
+                self.assertIn("torch==2.14.1+cu126", message)
+
+    def test_success_checks_a_gpu_operation_and_synchronization(self):
+        fake_torch = self.make_torch()
+        fake_torch.cuda.get_arch_list.return_value = ["sm_70", "sm_80"]
+        output = StringIO()
+
+        with patch("explore.local.torch", fake_torch), redirect_stdout(output):
+            result = local.check_cuda_compatibility()
+
+        self.assertIsNone(result)
+        fake_torch.ones.assert_called_once_with(1, device="cuda")
+        fake_torch.ones.return_value.add_.assert_called_once_with(1)
+        fake_torch.cuda.synchronize.assert_called_once_with()
+        self.assertIn("V100", output.getvalue())
+        self.assertIn("2.14.1+cu130", output.getvalue())
+
+    def test_main_rejects_incompatible_cuda_before_loading_datasets(self):
+        fake_torch = self.make_torch()
+        failure = RuntimeError("incompatible CUDA build")
+        original_globals = {
+            name: getattr(local, name)
+            for name in ("DEVICE", "DTYPE", "MAX_LENGTH", "MODEL_ID", "MODEL_REVISION")
+        }
+
+        with patch("explore.local.torch", fake_torch), patch.multiple(local, **original_globals):
+            with patch("explore.local.check_cuda_compatibility", side_effect=failure):
+                with patch("explore.local.load_inputs") as load_inputs:
+                    with self.assertRaises((RuntimeError, SystemExit)):
+                        local.main(["--person", "Moritz", "--device", "cuda"])
+
+        load_inputs.assert_not_called()
 
 
 if __name__ == "__main__":

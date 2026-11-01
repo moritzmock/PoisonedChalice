@@ -22,5 +22,6 @@ artifacts/
 !explore/README.md
 !explore/test_local.py
 !explore/run_membership_scores.batch
+!requirements-cluster.txt
 *err
 *out

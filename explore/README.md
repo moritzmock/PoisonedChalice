@@ -84,14 +84,38 @@ input is complete even when tokenization truncates it for scoring.
 
 ## Run all three on the cluster
 
+Install the cluster requirements in the existing cluster environment:
+
+```bash
+source /data/users/momock/PoisonedChalice/env/bin/activate
+python -m pip install -r requirements-cluster.txt
+```
+
+This requirements file pins `torch==2.14.1+cu126`, the CUDA 12.6 build, so V100
+GPUs remain supported. Use it for future dependency updates on the cluster as
+well. A default PyPI installation can select CUDA 13 builds without V100 kernels.
+The build choices are listed in the [PyTorch installation instructions](https://pytorch.org/get-started/previous-versions/).
+PyTorch's [Volta support notice](https://dev-discuss.pytorch.org/t/notice-cuda-12-6-wheels-will-no-longer-be-published-from-pytorch-2-15-drops-maxwell-pascal-volta/3432)
+explains why the CUDA 12.6 build and a PyTorch version below 2.15 are needed.
+
+Then submit all three runs:
+
 ```bash
 sbatch explore/run_membership_scores.batch
 ```
 
 The batch file follows the Min-K job's cluster settings: `gpu-pre`, account
-`ml-vuln`, one A100 80 GB GPU, eight CPUs, 80 GB RAM, and the existing Python
+`ml-vuln`, one GPU, eight CPUs, 80 GB RAM, and the existing Python
 3.10.8/CUDA 11.8 modules. It activates the existing project virtual environment
-and runs `--person all` once. It does not install dependencies.
+and runs `--person all --device cuda` once. The generic GPU request can allocate
+a V100. It does not install dependencies.
+
+Before downloading datasets or loading the model, the program prints the GPU,
+its compute capability, and the installed PyTorch CUDA runtime and architectures,
+then launches a tiny CUDA kernel. An incompatible installation fails here with
+the V100 reinstall command. CUDA availability alone does not verify that kernels
+can run. Loading a different CUDA module does not replace the installed PyTorch
+wheel; the wheel also needs a compatible NVIDIA driver on the compute node.
 
 Storage defaults to `/data/users/momock/PoisonedChalice`, with the environment
 under `env`, the Hugging Face cache under `data/huggingface`, and outputs under

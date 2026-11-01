@@ -1,0 +1,5 @@
+# Linux x86_64 cluster GPUs, including Tesla V100 (Volta / sm_70).
+# The explicit CUDA 12.6 build keeps pip from selecting CUDA 13 wheels.
+--extra-index-url https://download.pytorch.org/whl/cu126
+torch==2.14.1+cu126
+-r requirements.txt
