@@ -161,7 +161,7 @@ def run_experiment(person, allocations, output_root, scorer, seed=SEED):
         destination = output_dir / f"{group}.csv"
         temporary = destination.with_suffix(".csv.tmp")
         with temporary.open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]), delimiter=";")
             writer.writeheader()
             writer.writerows(rows)
         temporary.replace(destination)
