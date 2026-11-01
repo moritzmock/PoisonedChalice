@@ -11,6 +11,7 @@
 #SBATCH --mem=80G
 #SBATCH --time=20-0:00:00
 #SBATCH --gres=gpu:1
+#SBATCH --constraint=gpu141g
 
 set -euo pipefail
 
