@@ -1,5 +1,6 @@
 import csv
 import copy
+from collections import Counter
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -55,6 +56,10 @@ class AllocationTests(unittest.TestCase):
                 rows = allocations[person][group]
                 self.assertEqual(len(rows), 30)
                 all_rows.extend(rows)
+            self.assertEqual(
+                Counter(row["membership"] for row in allocations[person]["python"]),
+                {"member": 15, "non-member": 15},
+            )
 
         self.assertEqual(len(all_rows), 270)
         self.assertEqual(len({row["content_hash"] for row in all_rows}), 270)
@@ -144,6 +149,79 @@ class AllocationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, group):
                     prepare_allocations(nlbse_rows, python_rows)
 
+    def test_unknown_python_memberships_do_not_change_valid_selections(self):
+        nlbse_rows, python_rows = make_rows(count=6)
+        expected = selected_hashes(
+            prepare_allocations(nlbse_rows, python_rows, samples_per_group=2)
+        )
+        for index, membership in enumerate((None, "", "hidden", "unknown", "Member", 1)):
+            python_rows.append({
+                "sample_id": f"invalid-{index}",
+                "content": f"invalid membership function {index}",
+                "membership": membership,
+            })
+        python_rows.append({**python_rows[0], "membership": "hidden"})
+
+        allocations = prepare_allocations(
+            nlbse_rows, python_rows, samples_per_group=2
+        )
+
+        self.assertEqual(selected_hashes(allocations), expected)
+        for person in PEOPLE:
+            self.assertEqual(
+                Counter(row["membership"] for row in allocations[person]["python"]),
+                {"member": 1, "non-member": 1},
+            )
+
+    def test_90_python_rows_are_insufficient_when_fewer_than_45_are_members(self):
+        nlbse_rows, python_rows = make_rows(count=90)
+        python_rows[-1]["membership"] = "non-member"
+
+        with self.assertRaises(ValueError) as caught:
+            prepare_allocations(nlbse_rows, python_rows)
+
+        message = str(caught.exception)
+        self.assertIn("python", message)
+        self.assertIn("member", message)
+        self.assertIn("45", message)
+        self.assertIn("44", message)
+
+    def test_python_content_with_conflicting_known_memberships_is_excluded(self):
+        nlbse_rows, python_rows = make_rows(count=6)
+        python_rows.extend([
+            {
+                **row,
+                "sample_id": f"conflicting-{index}",
+                "membership": "non-member" if row["membership"] == "member" else "member",
+            }
+            for index, row in enumerate(python_rows)
+        ])
+
+        with self.assertRaisesRegex(ValueError, "python"):
+            prepare_allocations(nlbse_rows, python_rows, samples_per_group=2)
+
+    def test_samples_per_group_requires_a_positive_even_number(self):
+        for count in (0, -2, 1, 3):
+            with self.subTest(samples_per_group=count):
+                with self.assertRaisesRegex(ValueError, "positive|even"):
+                    prepare_allocations([], [], samples_per_group=count)
+
+    def test_python_relabeling_does_not_change_mat_or_vulnerable_selections(self):
+        nlbse_rows, python_rows = make_rows()
+        before = selected_hashes(prepare_allocations(nlbse_rows, python_rows))
+        relabeled = [
+            {
+                **row,
+                "membership": "non-member" if row["membership"] == "member" else "member",
+            }
+            for row in python_rows
+        ]
+        after = selected_hashes(prepare_allocations(nlbse_rows, relabeled))
+
+        for person in PEOPLE:
+            for group in ("mat", "vulnerable"):
+                self.assertEqual(after[person][group], before[person][group])
+
 
 class ExperimentOutputTests(unittest.TestCase):
     def test_csvs_contain_selected_content_scores_and_provenance(self):
@@ -161,12 +239,17 @@ class ExperimentOutputTests(unittest.TestCase):
             observed_groups = set()
             for path in paths:
                 with path.open(newline="", encoding="utf-8") as stream:
-                    reader = csv.DictReader(stream)
+                    reader = csv.DictReader(stream, delimiter=";")
                     self.assertTrue(required_columns.issubset(reader.fieldnames))
                     rows = list(reader)
                 self.assertEqual(len(rows), 30)
                 group = rows[0]["group"]
                 observed_groups.add(group)
+                if group == "python":
+                    self.assertEqual(
+                        Counter(row["membership"] for row in rows),
+                        {"member": 15, "non-member": 15},
+                    )
                 self.assertEqual(
                     [row["sample_id"] for row in rows],
                     [row["sample_id"] for row in allocations["Moritz"][group]],

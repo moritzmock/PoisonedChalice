@@ -1,9 +1,10 @@
 # Explore membership scores
 
 Moritz, Refat, and Barbara each receive 90 distinct inputs: 30 MAT functions,
-30 vulnerable functions, and 30 Python files. Run your own allocation or score
-all three people together. All commands below start in the repository root and
-use the Python environment installed for the starter kit.
+30 vulnerable functions, and 30 Python files comprising 15 members and 15
+non-members. Run your own allocation or score all three people together. All
+commands below start in the repository root and use the Python environment
+installed for the starter kit.
 
 ## What the score means
 
@@ -23,30 +24,37 @@ truncated input. Inputs with fewer than two tokens receive `NaN`.
 | --- | --- | --- | --- |
 | `mat.csv` | `NLBSE/nlbse27-code-comment-classification` | `train` | `Label == [0, 1]`; score `Function` |
 | `vulnerable.csv` | Same NLBSE dataset | `train` | `Label == [1, 0]`; score `Function` |
-| `python.csv` | `Poisoned-Chalice/ICSE-2027-public`, `Python` | `validation` | Score `content`; preserve `sample_id` and `membership` |
+| `python.csv` | `Poisoned-Chalice/ICSE-2027-public`, `Python` | `validation` | 15 `member` and 15 `non-member` rows per person; score `content` and preserve `sample_id` and `membership` |
 
 The MAT and vulnerable mappings follow this experiment's requested labels.
-They are kept separate from membership labels. Some Python validation rows
-have masked membership labels; these remain empty in the CSV and are still
-scored. This experiment exports scores without computing ROC-AUC.
+They are kept separate from membership labels. Only Python rows labeled
+`member` or `non-member` are eligible. Masked, null, and unknown membership
+labels are excluded. This experiment exports scores without computing ROC-AUC.
 
 ## Reproducible allocations
 
 The program pins both dataset snapshots and the model revision. It removes
 empty inputs and duplicate exact text within each group, and excludes text
-that appears in multiple groups. It then sorts each pool by its content hash,
-shuffles with seed `42`, and assigns these slices from every group:
+that appears in multiple groups or has conflicting Python membership labels.
+It then sorts each pool by its content hash and shuffles with seed `42`.
+MAT and vulnerable rows use 30-row slices; Python member and non-member rows
+are shuffled separately and each use 15-row slices:
 
-| Person | Slice | Rows per group | Total rows |
-| --- | --- | ---: | ---: |
-| Moritz | `[0:30]` | 30 | 90 |
-| Refat | `[30:60]` | 30 | 90 |
-| Barbara | `[60:90]` | 30 | 90 |
+| Person | MAT/vulnerable slice | Slice from each Python membership class | Total rows |
+| --- | --- | --- | ---: |
+| Moritz | `[0:30]` | `[0:15]` | 90 |
+| Refat | `[30:60]` | `[15:30]` | 90 |
+| Barbara | `[60:90]` | `[30:45]` | 90 |
+
+Each person's 15 Python members and 15 non-members are combined and shuffled
+again deterministically to mix the two labels in the CSV.
 
 Every invocation prepares and checks all three allocations before loading the
 model. Running people separately or in a different order selects the same
-inputs. All 270 selected inputs have different exact text. A group with fewer
-than 90 eligible unique inputs causes a clear error before model loading.
+inputs. All 270 selected inputs have different exact text. Fewer than 90
+eligible unique inputs in either the MAT or vulnerable group, or fewer than
+45 in either Python membership class, causes a clear error before model
+loading.
 
 ## Run locally
 
@@ -73,6 +81,7 @@ explicitly. Run `python explore/local.py --help` for the other options.
 Outputs default to the script's directory, independently of the current working
 directory. Each person gets a folder named `Moritz`, `Refat`, or `Barbara`
 containing `mat.csv`, `vulnerable.csv`, and `python.csv`, with 30 rows each.
+The Python CSV always contains exactly 15 members and 15 non-members.
 For example, Moritz's MAT results are written to `explore/Moritz/mat.csv`.
 Use `--output-dir /path/to/results` to choose another parent directory.
 Repeating a run replaces that person's three CSVs.
@@ -81,6 +90,7 @@ Each row includes the full original input, original label or membership,
 sample ID, source metadata, content hash, person, seed, and `score`. Model
 revision, token limit, device, and precision are recorded as well. The stored
 input is complete even when tokenization truncates it for scoring.
+All CSVs use a semicolon (`;`) delimiter.
 
 ## Run all three on the cluster
 
@@ -141,4 +151,4 @@ bash -n explore/run_membership_scores.batch
 
 The tests use synthetic inputs and a lightweight scorer, without downloading
 datasets or model weights. They check counts, distinct inputs, repeatable
-allocations, filtering, and CSV exports.
+allocations, the 15/15 Python balance, filtering, and CSV exports.

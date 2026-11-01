@@ -51,9 +51,9 @@ def membership_score(text):
 
 def prepare_allocations(nlbse_rows, python_rows, seed=SEED,
                         samples_per_group=SAMPLES_PER_GROUP):
-    """Allocate distinct, reproducible inputs to every person before scoring."""
-    if samples_per_group < 1:
-        raise ValueError("samples_per_group must be positive")
+    """Allocate distinct inputs, with equal Python membership classes per person."""
+    if samples_per_group < 1 or samples_per_group % 2:
+        raise ValueError("samples_per_group must be a positive even number")
     pools = {group: {} for group in GROUPS}
 
     def add(group, text, record):
@@ -99,13 +99,22 @@ def prepare_allocations(nlbse_rows, python_rows, seed=SEED,
             "source_row": index,
         })
 
+    python_memberships = defaultdict(set)
     for index, row in enumerate(python_rows):
         if any(key not in row for key in ("content", "sample_id", "membership")):
             raise ValueError("Python rows must contain content, sample_id and membership")
-        add("python", row["content"], {
+        membership = row["membership"]
+        if membership not in ("member", "non-member"):
+            continue
+        text = row["content"]
+        if not isinstance(text, str) or not text.strip():
+            continue
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        python_memberships[digest].add(membership)
+        add("python", text, {
             "sample_id": row["sample_id"],
             "original_label": "",
-            "membership": row["membership"],
+            "membership": membership,
             "project": "",
             "filepath": "",
             "source_dataset": DATASET_ID,
@@ -121,10 +130,34 @@ def prepare_allocations(nlbse_rows, python_rows, seed=SEED,
             locations[digest].add(group)
     # Exclude cross-group duplicates, including conflicting MAT/vulnerable labels.
     shared = {digest for digest, groups in locations.items() if len(groups) > 1}
+    shared.update(digest for digest, labels in python_memberships.items()
+                  if len(labels) > 1)
     allocations = {person: {} for person in PEOPLE}
     required = len(PEOPLE) * samples_per_group
     for group, pool in pools.items():
         candidates = [pool[digest] for digest in sorted(pool) if digest not in shared]
+        if group == "python":
+            per_class = samples_per_group // 2
+            class_pools = {
+                label: [row for row in candidates if row["membership"] == label]
+                for label in ("member", "non-member")
+            }
+            for label, records in class_pools.items():
+                class_required = len(PEOPLE) * per_class
+                if len(records) < class_required:
+                    raise ValueError(
+                        f"python/{label}: need {class_required} unique inputs "
+                        f"for all three people; only {len(records)} remain "
+                        "after deduplication"
+                    )
+                random.Random(seed).shuffle(records)
+            for index, person in enumerate(PEOPLE):
+                start = index * per_class
+                records = [row for pool in class_pools.values()
+                           for row in pool[start:start + per_class]]
+                random.Random(seed).shuffle(records)
+                allocations[person][group] = records
+            continue
         if len(candidates) < required:
             raise ValueError(
                 f"{group}: need {required} unique inputs for all three people; "
@@ -247,7 +280,8 @@ def main(argv=None):
     nlbse, python = load_inputs(args.cache_dir)
     allocations = prepare_allocations(nlbse, python)
     print("Verified: 270 unique inputs; each person has 30 MAT, 30 vulnerable, "
-          "and 30 Python instances (seed=42).", flush=True)
+          "and 30 Python instances (15 members and 15 non-members; seed=42).",
+          flush=True)
     print(f"Using {DEVICE} with {DTYPE}; output root: {args.output_dir.resolve()}",
           flush=True)
 
