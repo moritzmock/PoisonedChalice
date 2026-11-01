@@ -1,0 +1,802 @@
+sample_id;original_label;membership;project;filepath;source_dataset;source_config;source_split;source_revision;source_row;group;content;content_hash;person;seed;score;model_id;model_revision;max_length;device;dtype
+nlbse-9f2b55c659b5f1b57d83a54970b5820cb5999b2261a987f603844d01f8822cc0;[1, 0];;Linux Kernel;tools/lib/api/fd/array.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;17202;vulnerable;"
+int fdarray__grow(struct fdarray *fda, int nr) {
+  struct priv *priv;
+  int nr_alloc = fda->nr_alloc + nr;
+  size_t psize = sizeof(fda->priv[0]) * nr_alloc;
+  size_t size = sizeof(struct pollfd) * nr_alloc;
+  struct pollfd *entries = realloc(fda->entries, size);
+
+  if (entries == NULL)
+    return -ENOMEM;
+
+  priv = realloc(fda->priv, psize);
+  if (priv == NULL) {
+    free(entries);
+    return -ENOMEM;
+  }
+
+  memset(&entries[fda->nr_alloc], 0, sizeof(struct pollfd) * nr);
+  memset(&priv[fda->nr_alloc], 0, sizeof(fda->priv[0]) * nr);
+
+  fda->nr_alloc = nr_alloc;
+  fda->entries = entries;
+  fda->priv = priv;
+  return 0;
+}";9f2b55c659b5f1b57d83a54970b5820cb5999b2261a987f603844d01f8822cc0;Barbara;42;-0.6717835664749146;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-3609b11d0337f07ebc344ec8b342abdd8b70e125c4b0eb12508b07f0c47f9f5b;[1, 0];;Linux Kernel;fs/xfs/xfs_ioctl.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;155183;vulnerable;"STATIC int xfs_attrmulti_by_handle(struct file *parfilp, void __user *arg) {
+  int error;
+  xfs_attr_multiop_t *ops;
+  xfs_fsop_attrmulti_handlereq_t am_hreq;
+  struct dentry *dentry;
+  unsigned int i, size;
+
+  if (!capable(CAP_SYS_ADMIN))
+    return -EPERM;
+  if (copy_from_user(&am_hreq, arg, sizeof(xfs_fsop_attrmulti_handlereq_t)))
+    return -EFAULT;
+
+  if (am_hreq.opcount >= INT_MAX / sizeof(xfs_attr_multiop_t))
+    return -E2BIG;
+
+  dentry = xfs_handlereq_to_dentry(parfilp, &am_hreq.hreq);
+  if (IS_ERR(dentry))
+    return PTR_ERR(dentry);
+
+  error = -E2BIG;
+  size = am_hreq.opcount * sizeof(xfs_attr_multiop_t);
+  if (!size || size > 16 * PAGE_SIZE)
+    goto out_dput;
+
+  ops = memdup_user(am_hreq.ops, size);
+  if (IS_ERR(ops)) {
+    error = PTR_ERR(ops);
+    goto out_dput;
+  }
+
+  error = 0;
+  for (i = 0; i < am_hreq.opcount; i++) {
+    ops[i].am_error = xfs_ioc_attrmulti_one(
+        parfilp, d_inode(dentry), ops[i].am_opcode, ops[i].am_attrname,
+        ops[i].am_attrvalue, &ops[i].am_length, ops[i].am_flags);
+  }
+
+  if (copy_to_user(am_hreq.ops, ops, size))
+    error = -EFAULT;
+
+  kfree(ops);
+out_dput:
+  dput(dentry);
+  return error;
+}";3609b11d0337f07ebc344ec8b342abdd8b70e125c4b0eb12508b07f0c47f9f5b;Barbara;42;-0.7074947357177734;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-da525a04873e7e79c6d3738671cbbaffea6ff0fd1b989a747167d5943d0a0403;[1, 0];;Linux Kernel;arch/parisc/kernel/traps.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;154566;vulnerable;"static void handle_break(struct pt_regs *regs) {
+  unsigned iir = regs->iir;
+
+  if (unlikely(iir == PARISC_BUG_BREAK_INSN && !user_mode(regs))) {
+
+    enum bug_trap_type tt;
+    tt = report_bug(regs->iaoq[0] & ~3, regs);
+    if (tt == BUG_TRAP_TYPE_WARN) {
+      regs->iaoq[0] += 4;
+      regs->iaoq[1] += 4;
+      return; /* return to next instruction when WARN_ON().  */
+    }
+    die_if_kernel(""Unknown kernel breakpoint"", regs,
+                  (tt == BUG_TRAP_TYPE_NONE) ? 9 : 0);
+  }
+
+#ifdef CONFIG_KPROBES
+  if (unlikely(iir == PARISC_KPROBES_BREAK_INSN)) {
+    parisc_kprobe_break_handler(regs);
+    return;
+  }
+  if (unlikely(iir == PARISC_KPROBES_BREAK_INSN2)) {
+    parisc_kprobe_ss_handler(regs);
+    return;
+  }
+#endif
+
+#ifdef CONFIG_KGDB
+  if (unlikely(iir == PARISC_KGDB_COMPILED_BREAK_INSN ||
+               iir == PARISC_KGDB_BREAK_INSN)) {
+    kgdb_handle_exception(9, SIGTRAP, 0, regs);
+    return;
+  }
+#endif
+
+  if (unlikely(iir != GDB_BREAK_INSN))
+    parisc_printk_ratelimited(
+        0, regs, KERN_DEBUG ""break %d,%d: pid=%d command='%s'\n"", iir & 31,
+        (iir >> 13) & ((1 << 13) - 1), task_pid_nr(current), current->comm);
+
+  /* send standard GDB signal */
+  handle_gdb_break(regs, TRAP_BRKPT);
+}";da525a04873e7e79c6d3738671cbbaffea6ff0fd1b989a747167d5943d0a0403;Barbara;42;-1.4039350748062134;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-626d2060ca554dad1cd2ec770da8fa00c6ab48bbbd17a8002f25e48418c0ecc0;[1, 0];;Linux Kernel;drivers/media/dvb-frontends/cx22702.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;74576;vulnerable;"struct dvb_frontend *cx22702_attach(const struct cx22702_config *config,
+                                    struct i2c_adapter *i2c) {
+  struct cx22702_state *state = NULL;
+
+  state = kzalloc(sizeof(struct cx22702_state), GFP_KERNEL);
+  if (state == NULL)
+    goto error;
+
+  /* setup the state */
+  state->config = config;
+  state->i2c = i2c;
+
+  /* check if the demod is there */
+  if (cx22702_readreg(state, 0x1f) != 0x3)
+    goto error;
+
+  /* create dvb_frontend */
+  memcpy(&state->frontend.ops, &cx22702_ops, sizeof(struct dvb_frontend_ops));
+  state->frontend.demodulator_priv = state;
+  return &state->frontend;
+
+error:
+  kfree(state);
+  return NULL;
+}";626d2060ca554dad1cd2ec770da8fa00c6ab48bbbd17a8002f25e48418c0ecc0;Barbara;42;-0.5971235036849976;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-c761d8dc2df7b51ab1bd665b1db773d1c0f620de0a0d2cd5496ec1fd958a6fe6;[1, 0];;FFmpeg;libavcodec/tiff.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;211790;vulnerable;"static int add_shorts_metadata(int count, const char *name,
+
+                               const char *sep, TiffContext *s)
+
+{
+
+  char *ap;
+
+  int i;
+
+  int16_t *sp;
+
+  if (count >= INT_MAX / sizeof(int16_t) || count <= 0)
+
+    return AVERROR_INVALIDDATA;
+
+  if (bytestream2_get_bytes_left(&s->gb) < count * sizeof(int16_t))
+
+    return AVERROR_INVALIDDATA;
+
+  sp = av_malloc(count * sizeof(int16_t));
+
+  if (!sp)
+
+    return AVERROR(ENOMEM);
+
+  for (i = 0; i < count; i++)
+
+    sp[i] = tget_short(&s->gb, s->le);
+
+  ap = shorts2str(sp, count, sep);
+
+  av_freep(&sp);
+
+  if (!ap)
+
+    return AVERROR(ENOMEM);
+
+  av_dict_set(avpriv_frame_get_metadatap(&s->picture), name, ap,
+              AV_DICT_DONT_STRDUP_VAL);
+
+  return 0;
+}";c761d8dc2df7b51ab1bd665b1db773d1c0f620de0a0d2cd5496ec1fd958a6fe6;Barbara;42;-1.0362906455993652;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-eb64f4198395e502e916086716a33b90f3cbcb0c8fc2432c77b3e7749866aaf3;[1, 0];;Linux Kernel;drivers/net/ethernet/freescale/gianfar.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;92344;vulnerable;"static void gfar_set_hash_for_addr(struct net_device *dev, u8 *addr) {
+  u32 tempval;
+  struct gfar_private *priv = netdev_priv(dev);
+  u32 result = ether_crc(ETH_ALEN, addr);
+  int width = priv->hash_width;
+  u8 whichbit = (result >> (32 - width)) & 0x1f;
+  u8 whichreg = result >> (32 - width + 5);
+  u32 value = (1 << (31 - whichbit));
+
+  tempval = gfar_read(priv->hash_regs[whichreg]);
+  tempval |= value;
+  gfar_write(priv->hash_regs[whichreg], tempval);
+}";eb64f4198395e502e916086716a33b90f3cbcb0c8fc2432c77b3e7749866aaf3;Barbara;42;-1.1737301349639893;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-9813a0790d4d2271a74f06ef4caec98c2dff3b8faff26985d8a95748652aa8aa;[1, 0];;linux;arch/x86/kvm/mtrr.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;189199;vulnerable;"static bool mtrr_lookup_okay(struct mtrr_iter *iter) {
+  if (iter->fixed) {
+    iter->mem_type = iter->mtrr_state->fixed_ranges[iter->index];
+    return true;
+  }
+
+  if (iter->range) {
+    iter->mem_type = iter->range->base & 0xff;
+    return true;
+  }
+
+  return false;
+}";9813a0790d4d2271a74f06ef4caec98c2dff3b8faff26985d8a95748652aa8aa;Barbara;42;-1.3741841316223145;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-ae76c13af63064b6cdc62748ee8040f8a053d4425979cdbddffa3022f498bc1f;[1, 0];;Linux Kernel;drivers/net/wireless/broadcom/b43/bus.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;108295;vulnerable;"
+void b43_bus_set_wldev(struct b43_bus_dev *dev, void *wldev) {
+  switch (dev->bus_type) {
+#ifdef CONFIG_B43_BCMA
+  case B43_BUS_BCMA:
+    bcma_set_drvdata(dev->bdev, wldev);
+    break;
+#endif
+#ifdef CONFIG_B43_SSB
+  case B43_BUS_SSB:
+    ssb_set_drvdata(dev->sdev, wldev);
+    break;
+#endif
+  }
+}";ae76c13af63064b6cdc62748ee8040f8a053d4425979cdbddffa3022f498bc1f;Barbara;42;-0.7996750473976135;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-7cc8bc28de4bb8c238190d09f05866e7859683082501a547820ff726074b803d;[1, 0];;Linux Kernel;drivers/video/fbdev/via/viafbdev.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;143873;vulnerable;"
+static void viafb_fill_var_color_info(struct fb_var_screeninfo *var, u8 depth) {
+  var->grayscale = 0;
+  var->red.msb_right = 0;
+  var->green.msb_right = 0;
+  var->blue.msb_right = 0;
+  var->transp.offset = 0;
+  var->transp.length = 0;
+  var->transp.msb_right = 0;
+  var->nonstd = 0;
+  switch (depth) {
+  case 8:
+    var->bits_per_pixel = 8;
+    var->red.offset = 0;
+    var->green.offset = 0;
+    var->blue.offset = 0;
+    var->red.length = 8;
+    var->green.length = 8;
+    var->blue.length = 8;
+    break;
+  case 15:
+    var->bits_per_pixel = 16;
+    var->red.offset = 10;
+    var->green.offset = 5;
+    var->blue.offset = 0;
+    var->red.length = 5;
+    var->green.length = 5;
+    var->blue.length = 5;
+    break;
+  case 16:
+    var->bits_per_pixel = 16;
+    var->red.offset = 11;
+    var->green.offset = 5;
+    var->blue.offset = 0;
+    var->red.length = 5;
+    var->green.length = 6;
+    var->blue.length = 5;
+    break;
+  case 24:
+    var->bits_per_pixel = 32;
+    var->red.offset = 16;
+    var->green.offset = 8;
+    var->blue.offset = 0;
+    var->red.length = 8;
+    var->green.length = 8;
+    var->blue.length = 8;
+    break;
+  case 30:
+    var->bits_per_pixel = 32;
+    var->red.offset = 20;
+    var->green.offset = 10;
+    var->blue.offset = 0;
+    var->red.length = 10;
+    var->green.length = 10;
+    var->blue.length = 10;
+    break;
+  }
+}";7cc8bc28de4bb8c238190d09f05866e7859683082501a547820ff726074b803d;Barbara;42;-0.20105013251304626;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-6b3db103bf4aa0f090e84f68db8d1172d55a7cde80d4d106f5aa1cadeb480dc2;[1, 0];;Chrome;content/browser/plugin_service_impl.cc;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;206181;vulnerable;"void WillLoadPluginsCallback(base::SequencedWorkerPool::SequenceToken token) {
+  if (LoadPluginListInProcess()) {
+    CHECK(BrowserThread::GetBlockingPool()->IsRunningSequenceOnCurrentThread(
+        token));
+  } else {
+    CHECK(false) << ""Plugin loading should happen out-of-process."";
+  }
+}";6b3db103bf4aa0f090e84f68db8d1172d55a7cde80d4d106f5aa1cadeb480dc2;Barbara;42;-2.0007379055023193;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-8a848197f18c71453185f9342a3f14e339a8b10f2ccbab1bb8eb6020d7a69a92;[1, 0];;Linux Kernel;drivers/remoteproc/qcom_q6v5_adsp.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;122774;vulnerable;"static int qcom_wpss_shutdown(struct qcom_adsp *adsp) {
+  unsigned int val;
+
+  regmap_write(adsp->halt_map, adsp->halt_lpass + LPASS_HALTREQ_REG, 1);
+
+  regmap_read_poll_timeout(adsp->halt_map, adsp->halt_lpass + LPASS_HALTACK_REG,
+                           val, val, 1000, ACK_TIMEOUT_US);
+
+  /* Assert the WPSS PDC Reset */
+  reset_control_assert(adsp->pdc_sync_reset);
+
+  /* Place the WPSS processor into reset */
+  reset_control_assert(adsp->restart);
+
+  /* wait after asserting subsystem restart from AOSS */
+  usleep_range(200, 205);
+
+  /* Remove the WPSS reset */
+  reset_control_deassert(adsp->restart);
+
+  /* De-assert the WPSS PDC Reset */
+  reset_control_deassert(adsp->pdc_sync_reset);
+
+  usleep_range(100, 105);
+
+  clk_bulk_disable_unprepare(adsp->num_clks, adsp->clks);
+
+  regmap_write(adsp->halt_map, adsp->halt_lpass + LPASS_HALTREQ_REG, 0);
+
+  regmap_read_poll_timeout(adsp->halt_map, adsp->halt_lpass + LPASS_HALTACK_REG,
+                           val, !val, 1000, ACK_TIMEOUT_US);
+
+  return 0;
+}";8a848197f18c71453185f9342a3f14e339a8b10f2ccbab1bb8eb6020d7a69a92;Barbara;42;-0.9588057398796082;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-744d38f7fc600bccf4fcf9b1311b87e5f6cd57a1dc06aec57246531ae1380fc3;[1, 0];;Linux Kernel;drivers/input/touchscreen/surface3_spi.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;70994;vulnerable;"static void surface3_spi_process_touch(struct surface3_ts_data *ts_data,
+                                       u8 *data) {
+  unsigned int i;
+
+  for (i = 0; i < 13; i++) {
+    struct surface3_ts_data_finger *finger;
+
+    finger = (struct surface3_ts_data_finger
+                  *)&data[17 + i * sizeof(struct surface3_ts_data_finger)];
+
+    if (finger->status & 0x10)
+      break;
+
+    surface3_spi_report_touch(ts_data, finger);
+  }
+
+  input_mt_sync_frame(ts_data->input_dev);
+  input_sync(ts_data->input_dev);
+}";744d38f7fc600bccf4fcf9b1311b87e5f6cd57a1dc06aec57246531ae1380fc3;Barbara;42;-1.0814064741134644;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-6454c8fcc7fa9b7197c5b725e346a3ce46d9186c9024e228a3207946fbcabedc;[1, 0];;linux;virt/kvm/kvm_main.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;191247;vulnerable;"static int kvm_ioctl_create_device(struct kvm *kvm,
+                                   struct kvm_create_device *cd) {
+  struct kvm_device_ops *ops = NULL;
+  struct kvm_device *dev;
+  bool test = cd->flags & KVM_CREATE_DEVICE_TEST;
+  int ret;
+
+  if (cd->type >= ARRAY_SIZE(kvm_device_ops_table))
+    return -ENODEV;
+
+  ops = kvm_device_ops_table[cd->type];
+  if (ops == NULL)
+    return -ENODEV;
+
+  if (test)
+    return 0;
+
+  dev = kzalloc(sizeof(*dev), GFP_KERNEL);
+  if (!dev)
+    return -ENOMEM;
+
+  dev->ops = ops;
+  dev->kvm = kvm;
+
+  mutex_lock(&kvm->lock);
+  ret = ops->create(dev, cd->type);
+  if (ret < 0) {
+    mutex_unlock(&kvm->lock);
+    kfree(dev);
+    return ret;
+  }
+  list_add(&dev->vm_node, &kvm->devices);
+  mutex_unlock(&kvm->lock);
+
+  if (ops->init)
+    ops->init(dev);
+
+  ret = anon_inode_getfd(ops->name, &kvm_device_fops, dev, O_RDWR | O_CLOEXEC);
+  if (ret < 0) {
+    mutex_lock(&kvm->lock);
+    list_del(&dev->vm_node);
+    mutex_unlock(&kvm->lock);
+    ops->destroy(dev);
+    return ret;
+  }
+
+  kvm_get_kvm(kvm);
+  cd->fd = ret;
+  return 0;
+}";6454c8fcc7fa9b7197c5b725e346a3ce46d9186c9024e228a3207946fbcabedc;Barbara;42;-0.5342920422554016;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-cc5a2b2d4426b4c6cc32a83948f333e7ca21b726678314ace7c47ab3e1965490;[1, 0];;Linux Kernel;drivers/usb/host/uhci-pci.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;140348;vulnerable;"static int uhci_pci_suspend(struct usb_hcd *hcd, bool do_wakeup) {
+  struct uhci_hcd *uhci = hcd_to_uhci(hcd);
+  struct pci_dev *pdev = to_pci_dev(uhci_dev(uhci));
+  int rc = 0;
+
+  dev_dbg(uhci_dev(uhci), ""%s\n"", __func__);
+
+  spin_lock_irq(&uhci->lock);
+  if (!HCD_HW_ACCESSIBLE(hcd) || uhci->dead)
+    goto done_okay;
+
+  /* All PCI host controllers are required to disable IRQ generation
+   * at the source, so we must turn off PIRQ.
+   */
+  pci_write_config_word(pdev, USBLEGSUP, 0);
+  clear_bit(HCD_FLAG_POLL_RH, &hcd->flags);
+
+  /* Enable platform-specific non-PME# wakeup */
+  if (do_wakeup) {
+    if (pdev->vendor == PCI_VENDOR_ID_INTEL)
+      pci_write_config_byte(pdev, USBRES_INTEL, USBPORT1EN | USBPORT2EN);
+  }
+
+done_okay:
+  clear_bit(HCD_FLAG_HW_ACCESSIBLE, &hcd->flags);
+  spin_unlock_irq(&uhci->lock);
+
+  synchronize_irq(hcd->irq);
+
+  /* Check for race with a wakeup request */
+  if (do_wakeup && HCD_WAKEUP_PENDING(hcd)) {
+    uhci_pci_resume(hcd, false);
+    rc = -EBUSY;
+  }
+  return rc;
+}";cc5a2b2d4426b4c6cc32a83948f333e7ca21b726678314ace7c47ab3e1965490;Barbara;42;-1.136414647102356;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-630a3c341b15b2b96088d366ade94ecc729a30838b5229f73f847eda850193d6;[1, 0];;Linux Kernel;drivers/net/ethernet/hisilicon/hns3/hns3_common/hclge_comm_rss.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;92977;vulnerable;"
+int hclge_comm_set_rss_algo_key(struct hclge_comm_hw *hw, const u8 hfunc,
+                                const u8 *key) {
+  struct hclge_comm_rss_config_cmd *req;
+  unsigned int key_offset = 0;
+  struct hclge_desc desc;
+  int key_counts;
+  int key_size;
+  int ret;
+
+  key_counts = HCLGE_COMM_RSS_KEY_SIZE;
+  req = (struct hclge_comm_rss_config_cmd *)desc.data;
+
+  while (key_counts) {
+    hclge_comm_cmd_setup_basic_desc(&desc, HCLGE_OPC_RSS_GENERIC_CONFIG, false);
+
+    req->hash_config |= (hfunc & HCLGE_COMM_RSS_HASH_ALGO_MASK);
+    req->hash_config |= (key_offset << HCLGE_COMM_RSS_HASH_KEY_OFFSET_B);
+
+    key_size = min(HCLGE_COMM_RSS_HASH_KEY_NUM, key_counts);
+    memcpy(req->hash_key, key + key_offset * HCLGE_COMM_RSS_HASH_KEY_NUM,
+           key_size);
+
+    key_counts -= key_size;
+    key_offset++;
+    ret = hclge_comm_cmd_send(hw, &desc, 1);
+    if (ret) {
+      dev_err(&hw->cmq.csq.pdev->dev,
+              ""failed to configure RSS key, ret = %d.\n"", ret);
+      return ret;
+    }
+  }
+
+  return 0;
+}";630a3c341b15b2b96088d366ade94ecc729a30838b5229f73f847eda850193d6;Barbara;42;-1.022146463394165;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-008f9ae07054f7c730235fb3e6bb7aa038cd3e7e461387d9254a4085478af884;[1, 0];;linux;net/sctp/socket.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;173666;vulnerable;"static inline void sctp_copy_descendant(struct sock *sk_to,
+                                        const struct sock *sk_from) {
+  int ancestor_size = sizeof(struct inet_sock) + sizeof(struct sctp_sock) -
+                      offsetof(struct sctp_sock, auto_asconf_list);
+
+  if (sk_from->sk_family == PF_INET6)
+    ancestor_size += sizeof(struct ipv6_pinfo);
+
+  __inet_sk_copy_descendant(sk_to, sk_from, ancestor_size);
+}";008f9ae07054f7c730235fb3e6bb7aa038cd3e7e461387d9254a4085478af884;Barbara;42;-1.2745475769042969;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-084f1424f478ec50f7624ee98da0caae8e64a3304ce607aeef51ced8c62ebcf0;[1, 0];;Linux Kernel;drivers/staging/media/atomisp/pci/ia_css_isp_params.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;131432;vulnerable;"static void ia_css_process_xnr_table(unsigned int pipe_id,
+                                     const struct ia_css_pipeline_stage *stage,
+                                     struct ia_css_isp_parameters *params) {
+  assert(params);
+
+  {
+    unsigned int size =
+        stage->binary->info->mem_offsets.offsets.param->vamem1.xnr_table.size;
+
+    unsigned int offset =
+        stage->binary->info->mem_offsets.offsets.param->vamem1.xnr_table.offset;
+
+    if (size) {
+      ia_css_debug_dtrace(IA_CSS_DEBUG_TRACE_PRIVATE,
+                          ""ia_css_process_xnr_table() enter:\n"");
+
+      ia_css_xnr_table_vamem_encode(
+          (struct sh_css_isp_xnr_vamem_params *)&stage->binary->mem_params
+              .params[IA_CSS_PARAM_CLASS_PARAM][IA_CSS_ISP_VAMEM1]
+              .address[offset],
+          &params->xnr_table, size);
+      params->isp_params_changed = true;
+      params->isp_mem_params_changed[pipe_id][stage->stage_num]
+                                    [IA_CSS_ISP_VAMEM1] = true;
+
+      ia_css_debug_dtrace(IA_CSS_DEBUG_TRACE_PRIVATE,
+                          ""ia_css_process_xnr_table() leave:\n"");
+    }
+  }
+}";084f1424f478ec50f7624ee98da0caae8e64a3304ce607aeef51ced8c62ebcf0;Barbara;42;-1.1865817308425903;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-4c85673a81226c7cb3cd471ab5af2ba6e7d81bb10574b1dd31e7840e893b3b7a;[1, 0];;Linux Kernel;drivers/staging/fbtft/fb_ili9341.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;130786;vulnerable;"static int set_var(struct fbtft_par *par) {
+  switch (par->info->var.rotate) {
+  case 0:
+    write_reg(par, MIPI_DCS_SET_ADDRESS_MODE, MEM_X | (par->bgr << MEM_BGR));
+    break;
+  case 270:
+    write_reg(par, MIPI_DCS_SET_ADDRESS_MODE,
+              MEM_V | MEM_L | (par->bgr << MEM_BGR));
+    break;
+  case 180:
+    write_reg(par, MIPI_DCS_SET_ADDRESS_MODE, MEM_Y | (par->bgr << MEM_BGR));
+    break;
+  case 90:
+    write_reg(par, MIPI_DCS_SET_ADDRESS_MODE,
+              MEM_Y | MEM_X | MEM_V | (par->bgr << MEM_BGR));
+    break;
+  }
+
+  return 0;
+}";4c85673a81226c7cb3cd471ab5af2ba6e7d81bb10574b1dd31e7840e893b3b7a;Barbara;42;-0.6673299670219421;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-ee2de7c8238d8928db35710e309e5f36ef4a96452d9211511527361138c8f79f;[1, 0];;Linux Kernel;net/xfrm/xfrm_input.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;7807;vulnerable;"
+static int xfrm4_remove_tunnel_encap(struct xfrm_state *x,
+                                     struct sk_buff *skb) {
+  int err = -EINVAL;
+
+  if (XFRM_MODE_SKB_CB(skb)->protocol != IPPROTO_IPIP)
+    goto out;
+
+  if (!pskb_may_pull(skb, sizeof(struct iphdr)))
+    goto out;
+
+  err = skb_unclone(skb, GFP_ATOMIC);
+  if (err)
+    goto out;
+
+  if (x->props.flags & XFRM_STATE_DECAP_DSCP)
+    ipv4_copy_dscp(XFRM_MODE_SKB_CB(skb)->tos, ipip_hdr(skb));
+  if (!(x->props.flags & XFRM_STATE_NOECN))
+    ipip_ecn_decapsulate(skb);
+
+  skb_reset_network_header(skb);
+  skb_mac_header_rebuild(skb);
+  if (skb->mac_len)
+    eth_hdr(skb)->h_proto = skb->protocol;
+
+  err = 0;
+
+out:
+  return err;
+}";ee2de7c8238d8928db35710e309e5f36ef4a96452d9211511527361138c8f79f;Barbara;42;-0.9572712779045105;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-6d5038664f8c1222be8392315ca3754b3568a662c1a1c13c70d612eafb5173aa;[1, 0];;linux;drivers/scsi/aacraid/linit.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;178214;vulnerable;"static long aac_compat_do_ioctl(struct aac_dev *dev, unsigned cmd,
+                                unsigned long arg) {
+  long ret;
+  mutex_lock(&aac_mutex);
+  switch (cmd) {
+  case FSACTL_MINIPORT_REV_CHECK:
+  case FSACTL_SENDFIB:
+  case FSACTL_OPEN_GET_ADAPTER_FIB:
+  case FSACTL_CLOSE_GET_ADAPTER_FIB:
+  case FSACTL_SEND_RAW_SRB:
+  case FSACTL_GET_PCI_INFO:
+  case FSACTL_QUERY_DISK:
+  case FSACTL_DELETE_DISK:
+  case FSACTL_FORCE_DELETE_DISK:
+  case FSACTL_GET_CONTAINERS:
+  case FSACTL_SEND_LARGE_FIB:
+    ret = aac_do_ioctl(dev, cmd, (void __user *)arg);
+    break;
+
+  case FSACTL_GET_NEXT_ADAPTER_FIB: {
+    struct fib_ioctl __user *f;
+
+    f = compat_alloc_user_space(sizeof(*f));
+    ret = 0;
+    if (clear_user(f, sizeof(*f)))
+      ret = -EFAULT;
+    if (copy_in_user(f, (void __user *)arg,
+                     sizeof(struct fib_ioctl) - sizeof(u32)))
+      ret = -EFAULT;
+    if (!ret)
+      ret = aac_do_ioctl(dev, cmd, f);
+    break;
+  }
+
+  default:
+    ret = -ENOIOCTLCMD;
+    break;
+  }
+  mutex_unlock(&aac_mutex);
+  return ret;
+}";6d5038664f8c1222be8392315ca3754b3568a662c1a1c13c70d612eafb5173aa;Barbara;42;-1.026111364364624;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-dcd99a03dcb79cad8cc04e80fc9e39c70da96690b351faae91684477459852ec;[1, 0];;Linux Kernel;drivers/char/tpm/tpm_vtpm_proxy.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;36517;vulnerable;"
+static int vtpm_proxy_is_driver_command(struct tpm_chip *chip, u8 *buf,
+                                        size_t count) {
+  struct tpm_header *hdr = (struct tpm_header *)buf;
+
+  if (count < sizeof(struct tpm_header))
+    return 0;
+
+  if (chip->flags & TPM_CHIP_FLAG_TPM2) {
+    switch (be32_to_cpu(hdr->ordinal)) {
+    case TPM2_CC_SET_LOCALITY:
+      return 1;
+    }
+  } else {
+    switch (be32_to_cpu(hdr->ordinal)) {
+    case TPM_ORD_SET_LOCALITY:
+      return 1;
+    }
+  }
+  return 0;
+}";dcd99a03dcb79cad8cc04e80fc9e39c70da96690b351faae91684477459852ec;Barbara;42;-0.8289875984191895;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-7c0bd2d98ab34f665d213f47a90f1eaad3b45932323a7dad0cafc310e1bc37a0;[1, 0];;Linux Kernel;drivers/regulator/core.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;122294;vulnerable;"static inline int regulator_lock_nested(struct regulator_dev *rdev,
+                                        struct ww_acquire_ctx *ww_ctx) {
+  bool lock = false;
+  int ret = 0;
+
+  mutex_lock(&regulator_nesting_mutex);
+
+  if (!ww_mutex_trylock(&rdev->mutex, ww_ctx)) {
+    if (rdev->mutex_owner == current)
+      rdev->ref_cnt++;
+    else
+      lock = true;
+
+    if (lock) {
+      mutex_unlock(&regulator_nesting_mutex);
+      ret = ww_mutex_lock(&rdev->mutex, ww_ctx);
+      mutex_lock(&regulator_nesting_mutex);
+    }
+  } else {
+    lock = true;
+  }
+
+  if (lock && ret != -EDEADLK) {
+    rdev->ref_cnt++;
+    rdev->mutex_owner = current;
+  }
+
+  mutex_unlock(&regulator_nesting_mutex);
+
+  return ret;
+}";7c0bd2d98ab34f665d213f47a90f1eaad3b45932323a7dad0cafc310e1bc37a0;Barbara;42;-0.7875157594680786;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-bae37a5e94c1e0429f6fbf69a459545709011cf79cc25763a5251932a8c650ff;[1, 0];;Linux Kernel;arch/mips/bcm47xx/prom.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;135819;vulnerable;"static __init void prom_init_mem(void) {
+  unsigned long mem;
+  unsigned long max;
+  unsigned long off;
+  struct cpuinfo_mips *c = &current_cpu_data;
+
+  /* Physical address, without mapping to any kernel segment */
+  off = CPHYSADDR((unsigned long)prom_init);
+
+  /* Accessing memory after 128 MiB will cause an exception */
+  max = 128 << 20;
+
+  for (mem = 1 << 20; mem < max; mem += 1 << 20) {
+    /* Loop condition may be not enough, off may be over 1 MiB */
+    if (off + mem >= max) {
+      mem = max;
+      pr_debug(""Assume 128MB RAM\n"");
+      break;
+    }
+    if (!memcmp((void *)prom_init, (void *)prom_init + mem, 32))
+      break;
+  }
+  lowmem = mem;
+
+  /* Ignoring the last page when ddr size is 128M. Cached
+   * accesses to last page is causing the processor to prefetch
+   * using address above 128M stepping out of the ddr address
+   * space.
+   */
+  if (c->cputype == CPU_74K && (mem == (128 << 20)))
+    mem -= 0x1000;
+  memblock_add(0, mem);
+}
+
+/*
+ * This is the first serial on the chip common core, it is at this position
+ * for sb (ssb) and ai (bcma) bus.
+ */";bae37a5e94c1e0429f6fbf69a459545709011cf79cc25763a5251932a8c650ff;Barbara;42;-1.9736213684082031;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-4df2bec3533074db7cee50216e3e2a7600823816b56dc6aeb1ff1ecc1509eafb;[1, 0];;Linux Kernel;net/phonet/pn_netlink.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;5336;vulnerable;"
+static int route_dumpit(struct sk_buff *skb, struct netlink_callback *cb) {
+  struct net *net = sock_net(skb->sk);
+  u8 addr;
+
+  rcu_read_lock();
+  for (addr = cb->args[0]; addr < 64; addr++) {
+    struct net_device *dev = phonet_route_get_rcu(net, addr << 2);
+
+    if (!dev)
+      continue;
+
+    if (fill_route(skb, dev, addr << 2, NETLINK_CB(cb->skb).portid,
+                   cb->nlh->nlmsg_seq, RTM_NEWROUTE) < 0)
+      goto out;
+  }
+
+out:
+  rcu_read_unlock();
+  cb->args[0] = addr;
+
+  return skb->len;
+}";4df2bec3533074db7cee50216e3e2a7600823816b56dc6aeb1ff1ecc1509eafb;Barbara;42;-0.9882206916809082;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-26a6de188c2e3c4e160f65a653ffb5d8a08ab60a8962e348586b724a232b97c2;[1, 0];;Linux Kernel;drivers/net/ethernet/google/gve/gve_adminq.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;92498;vulnerable;"
+int gve_adminq_verify_driver_compatibility(struct gve_priv *priv,
+                                           u64 driver_info_len,
+                                           dma_addr_t driver_info_addr) {
+  union gve_adminq_command cmd;
+
+  memset(&cmd, 0, sizeof(cmd));
+  cmd.opcode = cpu_to_be32(GVE_ADMINQ_VERIFY_DRIVER_COMPATIBILITY);
+  cmd.verify_driver_compatibility =
+      (struct gve_adminq_verify_driver_compatibility){
+          .driver_info_len = cpu_to_be64(driver_info_len),
+          .driver_info_addr = cpu_to_be64(driver_info_addr),
+      };
+
+  return gve_adminq_execute_cmd(priv, &cmd);
+}";26a6de188c2e3c4e160f65a653ffb5d8a08ab60a8962e348586b724a232b97c2;Barbara;42;-0.8990994095802307;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-b4a151e0bfdc7a5076f9ec3a2cc8ae9d04ec9d37e14ddbfe44feb1fa65cf7224;[1, 0];;Linux Kernel;drivers/gpu/drm/vc4/vc4_hvs.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;61449;vulnerable;"void vc4_hvs_stop_channel(struct vc4_hvs *hvs, unsigned int chan) {
+  struct drm_device *drm = &hvs->vc4->base;
+  int idx;
+
+  if (!drm_dev_enter(drm, &idx))
+    return;
+
+  if (HVS_READ(SCALER_DISPCTRLX(chan)) & SCALER_DISPCTRLX_ENABLE)
+    goto out;
+
+  HVS_WRITE(SCALER_DISPCTRLX(chan),
+            HVS_READ(SCALER_DISPCTRLX(chan)) | SCALER_DISPCTRLX_RESET);
+  HVS_WRITE(SCALER_DISPCTRLX(chan),
+            HVS_READ(SCALER_DISPCTRLX(chan)) & ~SCALER_DISPCTRLX_ENABLE);
+
+  WARN_ON_ONCE(HVS_READ(SCALER_DISPCTRLX(chan)) & SCALER_DISPCTRLX_RESET);
+
+  WARN_ON_ONCE(
+      VC4_GET_FIELD(HVS_READ(SCALER_DISPSTATX(chan)), SCALER_DISPSTATX_MODE) !=
+      SCALER_DISPSTATX_MODE_DISABLED);
+
+  WARN_ON_ONCE((HVS_READ(SCALER_DISPSTATX(chan)) &
+                (SCALER_DISPSTATX_FULL | SCALER_DISPSTATX_EMPTY)) !=
+               SCALER_DISPSTATX_EMPTY);
+
+out:
+  drm_dev_exit(idx);
+}";b4a151e0bfdc7a5076f9ec3a2cc8ae9d04ec9d37e14ddbfe44feb1fa65cf7224;Barbara;42;-0.7291485071182251;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-c9169ade184bd2b36f0eda885ba805c6f5fa53130a2072d5463c8559ea1f961d;[1, 0];;Linux Kernel;tools/perf/util/header.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;18981;vulnerable;"
+static void print_cpuid(struct feat_fd *ff, FILE *fp) {
+  fprintf(fp, ""# cpuid : %s\n"", ff->ph->env.cpuid);
+}";c9169ade184bd2b36f0eda885ba805c6f5fa53130a2072d5463c8559ea1f961d;Barbara;42;-2.3156545162200928;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-dace18a7e1429c98b52e85d1cdf1fc1dbabd8095f11856ce9cccdbdf2add91dd;[1, 0];;Linux Kernel;sound/pci/echoaudio/echoaudio_dsp.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;11446;vulnerable;"static int sglist_init(struct echoaudio *chip, struct audiopipe *pipe) {
+  pipe->sglist_head = 0;
+  memset(pipe->sgpage.area, 0, PAGE_SIZE);
+  chip->comm_page->sglist_addr[pipe->index].addr =
+      cpu_to_le32(pipe->sgpage.addr);
+  return 0;
+}";dace18a7e1429c98b52e85d1cdf1fc1dbabd8095f11856ce9cccdbdf2add91dd;Barbara;42;-1.7796705961227417;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-9f61ed5cd975676ec2af2993b6db6fe094a5161ecd85fae13df14b2d773ec56d;[1, 0];;Linux Kernel;drivers/net/netdevsim/bpf.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;105122;vulnerable;"
+static int nsim_setup_prog_checks(struct netdevsim *ns,
+                                  struct netdev_bpf *bpf) {
+  if (bpf->prog && bpf->prog->aux->offload) {
+    NSIM_EA(bpf->extack, ""attempt to load offloaded prog to drv"");
+    return -EINVAL;
+  }
+  if (ns->netdev->mtu > NSIM_XDP_MAX_MTU) {
+    NSIM_EA(bpf->extack, ""MTU too large w/ XDP enabled"");
+    return -EINVAL;
+  }
+  return 0;
+}";9f61ed5cd975676ec2af2993b6db6fe094a5161ecd85fae13df14b2d773ec56d;Barbara;42;-1.6008810997009277;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
+nlbse-41222191890b7259d253725dd49f282ef2d4ccda1bbfd6238e997eca3cea90c1;[1, 0];;Linux Kernel;drivers/md/dm-log.c;NLBSE/nlbse27-code-comment-classification;default;train;feca19b90d1cc9fcf8ba5d6e693c4a94e249585c;73508;vulnerable;"static int read_header(struct log_c *log) {
+  int r;
+
+  r = rw_header(log, REQ_OP_READ);
+  if (r)
+    return r;
+
+  header_from_disk(&log->header, log->disk_header);
+
+  if (log->sync != DEFAULTSYNC || log->header.magic != MIRROR_MAGIC) {
+    log->header.magic = MIRROR_MAGIC;
+    log->header.version = MIRROR_DISK_VERSION;
+    log->header.nr_regions = 0;
+  }
+
+#ifdef __LITTLE_ENDIAN
+  if (log->header.version == 1)
+    log->header.version = 2;
+#endif
+
+  if (log->header.version != MIRROR_DISK_VERSION) {
+    DMWARN(""incompatible disk log version"");
+    return -EINVAL;
+  }
+
+  return 0;
+}";41222191890b7259d253725dd49f282ef2d4ccda1bbfd6238e997eca3cea90c1;Barbara;42;-1.2554268836975098;bigcode/starcoder2-3b;733247c55e3f73af49ce8e9c7949bf14af205928;1024;cuda;torch.float16
