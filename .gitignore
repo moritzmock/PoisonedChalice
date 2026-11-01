@@ -17,5 +17,10 @@ artifacts/
 !tests/test_loss_experiments.py
 !tests/test_advanced_loss_experiments.py
 !tests/test_loss_ablation.py
+!explore/
+!explore/local.py
+!explore/README.md
+!explore/test_local.py
+!explore/run_membership_scores.batch
 *err
 *out

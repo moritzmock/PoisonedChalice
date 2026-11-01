@@ -51,4 +51,8 @@ In the notebook configuration cell:
 
 The baseline uses negative language-model loss. Higher scores always mean “more likely to be a member.” Labels are used only for evaluation, never by the attack.
 
+For the three-person MAT, vulnerable, and Python scoring experiment, see
+[the exploration instructions](explore/README.md). They include individual runs
+and a single cluster batch job for Moritz, Refat, and Barbara.
+
 The dataset's labels describe overlap with the Stack corpora; they do not prove that an arbitrary model trained on a particular file. The final competition submission schema may differ from `predictions.csv`.

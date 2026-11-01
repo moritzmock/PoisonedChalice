@@ -1,0 +1,241 @@
+"""Compare the unchanged negative-loss scorer on three disjoint input groups."""
+
+import argparse
+import csv
+import hashlib
+import json
+import random
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+import torch
+from tqdm.auto import tqdm
+
+PEOPLE = ("Moritz", "Refat", "Barbara")
+GROUPS = ("mat", "vulnerable", "python")
+SEED = 42
+SAMPLES_PER_GROUP = 30
+NLBSE_DATASET_ID = "NLBSE/nlbse27-code-comment-classification"
+NLBSE_REVISION = "feca19b90d1cc9fcf8ba5d6e693c4a94e249585c"
+NLBSE_SPLIT = "train"
+DATASET_ID = "Poisoned-Chalice/ICSE-2027-public"
+DATASET_REVISION = "65da2b20d2460959d387bb4b54763f4cf0b6c022"
+LANGUAGE = "Python"
+SPLIT = "validation"
+MODEL_ID = "bigcode/starcoder2-3b"
+MODEL_REVISION = "733247c55e3f73af49ce8e9c7949bf14af205928"
+MAX_LENGTH = 1024
+OUTPUT_DIR = Path(__file__).resolve().parent
+DEVICE = torch.device("cpu")
+DTYPE = torch.float32
+tokenizer = None
+model = None
+
+
+@torch.inference_mode()
+def membership_score(text):
+    """Return negative mean next-token loss, using at most MAX_LENGTH tokens.
+
+    A score closer to zero means the model predicts this text more easily.
+    It is not a probability of membership or a vulnerability prediction.
+    """
+    tokens = tokenizer(
+        text, return_tensors="pt", truncation=True, max_length=MAX_LENGTH
+    ).to(DEVICE)
+    if tokens["input_ids"].shape[1] < 2:
+        return np.nan
+    loss = model(**tokens, labels=tokens["input_ids"], use_cache=False).loss
+    return -loss.item()
+
+
+def prepare_allocations(nlbse_rows, python_rows, seed=SEED,
+                        samples_per_group=SAMPLES_PER_GROUP):
+    """Allocate distinct, reproducible inputs to every person before scoring."""
+    if samples_per_group < 1:
+        raise ValueError("samples_per_group must be positive")
+    pools = {group: {} for group in GROUPS}
+
+    def add(group, text, record):
+        if not isinstance(text, str) or not text.strip():
+            return
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        record.update(group=group, content=text, content_hash=digest)
+        previous = pools[group].get(digest)
+        if previous is None or (
+            str(record["sample_id"]), record["source_row"]
+        ) < (str(previous["sample_id"]), previous["source_row"]):
+            pools[group][digest] = record
+
+    for index, row in enumerate(nlbse_rows):
+        if "Function" not in row or "Label" not in row:
+            raise ValueError("NLBSE rows must contain Function and Label")
+        label = row["Label"]
+        if hasattr(label, "tolist"):
+            label = label.tolist()
+        if not isinstance(label, (list, tuple)):
+            continue
+        label = list(label)
+        if label == [0, 1]:
+            group = "mat"
+        elif label == [1, 0]:
+            group = "vulnerable"
+        else:
+            continue
+        text = row["Function"]
+        if not isinstance(text, str) or not text.strip():
+            continue
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        add(group, text, {
+            "sample_id": f"nlbse-{digest}",
+            "original_label": json.dumps(label),
+            "membership": None,
+            "project": row.get("Projectname", ""),
+            "filepath": row.get("Filepath", ""),
+            "source_dataset": NLBSE_DATASET_ID,
+            "source_config": "default",
+            "source_split": NLBSE_SPLIT,
+            "source_revision": NLBSE_REVISION,
+            "source_row": index,
+        })
+
+    for index, row in enumerate(python_rows):
+        if any(key not in row for key in ("content", "sample_id", "membership")):
+            raise ValueError("Python rows must contain content, sample_id and membership")
+        add("python", row["content"], {
+            "sample_id": row["sample_id"],
+            "original_label": "",
+            "membership": row["membership"],
+            "project": "",
+            "filepath": "",
+            "source_dataset": DATASET_ID,
+            "source_config": LANGUAGE,
+            "source_split": SPLIT,
+            "source_revision": DATASET_REVISION,
+            "source_row": index,
+        })
+
+    locations = defaultdict(set)
+    for group, pool in pools.items():
+        for digest in pool:
+            locations[digest].add(group)
+    # Exclude cross-group duplicates, including conflicting MAT/vulnerable labels.
+    shared = {digest for digest, groups in locations.items() if len(groups) > 1}
+    allocations = {person: {} for person in PEOPLE}
+    required = len(PEOPLE) * samples_per_group
+    for group, pool in pools.items():
+        candidates = [pool[digest] for digest in sorted(pool) if digest not in shared]
+        if len(candidates) < required:
+            raise ValueError(
+                f"{group}: need {required} unique inputs for all three people; "
+                f"only {len(candidates)} remain after deduplication"
+            )
+        random.Random(seed).shuffle(candidates)
+        for index, person in enumerate(PEOPLE):
+            start = index * samples_per_group
+            allocations[person][group] = candidates[start:start + samples_per_group]
+
+    selected = [row["content_hash"] for groups in allocations.values()
+                for records in groups.values() for row in records]
+    if len(selected) != len(set(selected)):
+        raise ValueError("Sample allocation contains duplicate inputs")
+    return allocations
+
+
+def run_experiment(person, allocations, output_root, scorer, seed=SEED):
+    """Score one person's allocation and atomically save each complete CSV."""
+    if person not in PEOPLE:
+        raise ValueError(f"Unknown person: {person}")
+    output_dir = Path(output_root) / person
+    output_dir.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for group in GROUPS:
+        records = allocations[person][group]
+        rows = []
+        for record in tqdm(records, desc=f"{person}/{group}"):
+            rows.append({**record, "person": person, "seed": seed,
+                         "score": float(scorer(record["content"])),
+                         "model_id": MODEL_ID, "model_revision": MODEL_REVISION,
+                         "max_length": MAX_LENGTH,
+                         "device": str(DEVICE), "dtype": str(DTYPE)})
+        destination = output_dir / f"{group}.csv"
+        temporary = destination.with_suffix(".csv.tmp")
+        with temporary.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        temporary.replace(destination)
+        paths.append(destination)
+        print(f"Saved {len(rows)} scores to {destination}", flush=True)
+    return paths
+
+
+def load_inputs(cache_dir=None):
+    """Load only the approved splits at immutable dataset revisions."""
+    from datasets import load_dataset
+
+    nlbse = load_dataset(NLBSE_DATASET_ID, split=NLBSE_SPLIT,
+                         revision=NLBSE_REVISION, cache_dir=cache_dir)
+    python = load_dataset(DATASET_ID, LANGUAGE, split=SPLIT,
+                          revision=DATASET_REVISION, cache_dir=cache_dir)
+    return nlbse, python
+
+
+def main(argv=None):
+    global DEVICE, DTYPE, MAX_LENGTH, MODEL_ID, MODEL_REVISION, tokenizer, model
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--person", required=True, choices=(*PEOPLE, "all"),
+                        help="Select a person, or score everyone with one model load")
+    parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR,
+                        help="Parent directory of Moritz/, Refat/, and Barbara/")
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
+    parser.add_argument("--dtype", choices=("auto", "float32", "float16", "bfloat16"),
+                        default="auto")
+    parser.add_argument("--max-length", type=int, default=MAX_LENGTH)
+    parser.add_argument("--model-id", default=MODEL_ID,
+                        help="StarCoder2 model ID or a local copy of its weights")
+    parser.add_argument("--model-revision", default=MODEL_REVISION)
+    parser.add_argument("--cache-dir", type=str, default=None,
+                        help="Optional dataset cache directory; model cache uses HF_HOME")
+    args = parser.parse_args(argv)
+    if not 2 <= args.max_length <= 16384:
+        parser.error("--max-length must be between 2 and 16384")
+
+    device = args.device
+    if device == "auto":
+        device = ("cuda" if torch.cuda.is_available() else
+                  "mps" if torch.backends.mps.is_available() else "cpu")
+    if device == "cuda" and not torch.cuda.is_available():
+        parser.error("CUDA is unavailable")
+    if device == "mps" and not torch.backends.mps.is_available():
+        parser.error("MPS is unavailable")
+    DEVICE = torch.device(device)
+    dtype_name = args.dtype
+    if dtype_name == "auto":
+        dtype_name = "float32" if device == "cpu" else "float16"
+    DTYPE = getattr(torch, dtype_name)
+    MAX_LENGTH = args.max_length
+    MODEL_ID, MODEL_REVISION = args.model_id, args.model_revision
+
+    nlbse, python = load_inputs(args.cache_dir)
+    allocations = prepare_allocations(nlbse, python)
+    print("Verified: 270 unique inputs; each person has 30 MAT, 30 vulnerable, "
+          "and 30 Python instances (seed=42).", flush=True)
+    print(f"Using {DEVICE} with {DTYPE}; output root: {args.output_dir.resolve()}",
+          flush=True)
+
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    revision = None if Path(MODEL_ID).is_dir() else MODEL_REVISION
+    tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, revision=revision)
+    model = AutoModelForCausalLM.from_pretrained(
+        MODEL_ID, revision=revision, torch_dtype=DTYPE, low_cpu_mem_usage=True
+    ).to(DEVICE).eval()
+    people = PEOPLE if args.person == "all" else (args.person,)
+    for person in people:
+        run_experiment(person, allocations, args.output_dir, membership_score)
+
+
+if __name__ == "__main__":
+    main()
