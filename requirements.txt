@@ -2,6 +2,9 @@
 jupyterlab>=4.2,<5
 ipykernel>=6.29,<7
 
+# Additional dependencies
+openpyxl
+
 # MIA baseline
 torch>=2.2
 transformers>=4.48,<6

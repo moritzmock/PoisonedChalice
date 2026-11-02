@@ -1,14 +1,15 @@
 """Compare the unchanged negative-loss scorer on three disjoint input groups."""
 
 import argparse
-import csv
 import hashlib
 import json
 import random
 from collections import defaultdict
+from importlib.util import find_spec
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import torch
 from tqdm.auto import tqdm
 
@@ -176,7 +177,7 @@ def prepare_allocations(nlbse_rows, python_rows, seed=SEED,
 
 
 def run_experiment(person, allocations, output_root, scorer, seed=SEED):
-    """Score one person's allocation and atomically save each complete CSV."""
+    """Score one person's allocation and atomically save each Excel workbook."""
     if person not in PEOPLE:
         raise ValueError(f"Unknown person: {person}")
     output_dir = Path(output_root) / person
@@ -191,12 +192,24 @@ def run_experiment(person, allocations, output_root, scorer, seed=SEED):
                          "model_id": MODEL_ID, "model_revision": MODEL_REVISION,
                          "max_length": MAX_LENGTH,
                          "device": str(DEVICE), "dtype": str(DTYPE)})
-        destination = output_dir / f"{group}.csv"
-        temporary = destination.with_suffix(".csv.tmp")
-        with temporary.open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=list(rows[0]), delimiter=";")
-            writer.writeheader()
-            writer.writerows(rows)
+        destination = output_dir / f"{group}.xlsx"
+        frame = pd.DataFrame(rows)
+        frame["content_file"] = ""
+        for index, record in enumerate(rows):
+            content = record["content"]
+            # Preserve inputs that exceed Excel's per-cell text or line limits.
+            if len(content.encode("utf-16-le")) > 65534 or content.count("\n") > 253:
+                source = output_dir / f"{group}_sources" / f"{record['content_hash']}.txt"
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_bytes(content.encode("utf-8"))
+                frame.at[index, "content_file"] = source.relative_to(output_dir).as_posix()
+                frame.at[index, "content"] = (
+                    "\n".join(content.splitlines()[:250])[:16000]
+                    + "\n[Preview only; full input is in content_file.]"
+                )
+        temporary = destination.with_suffix(".tmp.xlsx")
+        frame.to_excel(temporary, index=False, engine="openpyxl",
+                       sheet_name="Scores", freeze_panes=(1, 0))
         temporary.replace(destination)
         paths.append(destination)
         print(f"Saved {len(rows)} scores to {destination}", flush=True)
@@ -277,6 +290,8 @@ def main(argv=None):
 
     if DEVICE.type == "cuda":
         check_cuda_compatibility()
+    if find_spec("openpyxl") is None:
+        parser.error("Excel output requires: python -m pip install openpyxl")
     nlbse, python = load_inputs(args.cache_dir)
     allocations = prepare_allocations(nlbse, python)
     print("Verified: 270 unique inputs; each person has 30 MAT, 30 vulnerable, "
