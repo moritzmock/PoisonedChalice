@@ -1,4 +1,4 @@
-"""Compare the unchanged negative-loss scorer on three disjoint input groups."""
+"""Compare negative-loss scores and forward-pass costs on three disjoint groups."""
 
 import argparse
 import hashlib
@@ -7,10 +7,12 @@ import random
 from collections import defaultdict
 from importlib.util import find_spec
 from pathlib import Path
+from time import perf_counter
 
 import numpy as np
 import pandas as pd
 import torch
+from torch.utils.flop_counter import FlopCounterMode
 from tqdm.auto import tqdm
 
 PEOPLE = ("Moritz", "Refat", "Barbara")
@@ -34,20 +36,50 @@ tokenizer = None
 model = None
 
 
+def synchronize_device():
+    """Wait for accelerator work so the timer measures completed inference."""
+    if DEVICE.type == "cuda":
+        torch.cuda.synchronize(DEVICE)
+    elif DEVICE.type == "mps":
+        torch.mps.synchronize()
+
+
 @torch.inference_mode()
 def membership_score(text):
-    """Return negative mean next-token loss, using at most MAX_LENGTH tokens.
+    """Return the score, token count, and total/per-token forward costs.
 
     A score closer to zero means the model predicts this text more easily.
     It is not a probability of membership or a vulnerability prediction.
+    Timing excludes tokenization, transfer, loss.item(), and FLOP counting.
+    GFLOPs are PyTorch's theoretical counts for supported operators, measured
+    in a second forward pass outside the timer. Normalize both costs by the
+    input token count after truncation to MAX_LENGTH.
     """
     tokens = tokenizer(
         text, return_tensors="pt", truncation=True, max_length=MAX_LENGTH
     ).to(DEVICE)
-    if tokens["input_ids"].shape[1] < 2:
-        return np.nan
+    token_count = tokens["input_ids"].shape[1]
+    if token_count < 2:
+        return {"score": np.nan, "token_count": token_count,
+                "forward_time_s": np.nan, "forward_time_per_token_s": np.nan,
+                "forward_gflops": np.nan, "forward_gflops_per_token": np.nan}
+
+    synchronize_device()
+    started = perf_counter()
     loss = model(**tokens, labels=tokens["input_ids"], use_cache=False).loss
-    return -loss.item()
+    synchronize_device()
+    forward_time_s = perf_counter() - started
+    score = -loss.item()
+
+    with FlopCounterMode(display=False) as flop_counter:
+        model(**tokens, labels=tokens["input_ids"], use_cache=False).loss
+    forward_gflops = flop_counter.get_total_flops() / 1e9
+
+    return {"score": score, "token_count": token_count,
+            "forward_time_s": forward_time_s,
+            "forward_time_per_token_s": forward_time_s / token_count,
+            "forward_gflops": forward_gflops,
+            "forward_gflops_per_token": forward_gflops / token_count}
 
 
 def prepare_allocations(nlbse_rows, python_rows, seed=SEED,
@@ -187,8 +219,9 @@ def run_experiment(person, allocations, output_root, scorer, seed=SEED):
         records = allocations[person][group]
         rows = []
         for record in tqdm(records, desc=f"{person}/{group}"):
+            metrics = scorer(record["content"])
             rows.append({**record, "person": person, "seed": seed,
-                         "score": float(scorer(record["content"])),
+                         **metrics,
                          "model_id": MODEL_ID, "model_revision": MODEL_REVISION,
                          "max_length": MAX_LENGTH,
                          "device": str(DEVICE), "dtype": str(DTYPE)})
