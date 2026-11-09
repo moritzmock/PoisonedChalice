@@ -46,9 +46,11 @@ def synchronize_device():
 
 @torch.inference_mode()
 def membership_score(text):
-    """Return the score, token count, and total/per-token forward costs.
+    """Return the score, confidence, token count, and forward costs.
 
     A score closer to zero means the model predicts this text more easily.
+    Confidence is exp(score), the geometric mean probability assigned to the
+    observed next tokens.
     It is not a probability of membership or a vulnerability prediction.
     Timing excludes tokenization, transfer, loss.item(), and FLOP counting.
     GFLOPs are PyTorch's theoretical counts for supported operators, measured
@@ -60,7 +62,7 @@ def membership_score(text):
     ).to(DEVICE)
     token_count = tokens["input_ids"].shape[1]
     if token_count < 2:
-        return {"score": np.nan, "token_count": token_count,
+        return {"score": np.nan, "confidence": np.nan, "token_count": token_count,
                 "forward_time_s": np.nan, "forward_time_per_token_s": np.nan,
                 "forward_gflops": np.nan, "forward_gflops_per_token": np.nan}
 
@@ -75,7 +77,8 @@ def membership_score(text):
         model(**tokens, labels=tokens["input_ids"], use_cache=False).loss
     forward_gflops = flop_counter.get_total_flops() / 1e9
 
-    return {"score": score, "token_count": token_count,
+    return {"score": score, "confidence": float(np.exp(score)),
+            "token_count": token_count,
             "forward_time_s": forward_time_s,
             "forward_time_per_token_s": forward_time_s / token_count,
             "forward_gflops": forward_gflops,

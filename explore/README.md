@@ -14,6 +14,10 @@ function returns its negative. A score closer to zero means the model predicts
 that input more easily. The score is not a membership probability or a
 vulnerability prediction.
 
+Each result also includes `confidence = exp(score)`, the geometric mean
+probability assigned to the observed next tokens. Higher values mean the model
+predicts the scored input more confidently; this is not a membership probability.
+
 The scoring calculation is unchanged from the notebook. By default, the
 tokenizer keeps at most 1,024 tokens, so long files are scored using their
 truncated input. Inputs with fewer than two tokens receive `NaN`.
