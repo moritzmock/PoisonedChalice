@@ -73,6 +73,36 @@ def membership_score(text):
     forward_time_s = perf_counter() - started
     score = -loss.item()
 
+    # Optional token-level predictions (uncomment to run outside the timer).
+    # Each position predicts the next token using the actual preceding tokens.
+    # This uses the same truncated input and performs an additional forward pass.
+    # with torch.inference_mode():
+    #     outputs = model(**tokens, use_cache=False)
+    #
+    # # Position i predicts the actual token at position i + 1.
+    # probs = outputs.logits[0, :-1].float().softmax(dim=-1)
+    # actual_ids = tokens["input_ids"][0, 1:]
+    #
+    # predicted_probs, predicted_ids = probs.max(dim=-1)
+    # actual_probs = probs.gather(1, actual_ids[:, None]).squeeze(1)
+    #
+    # token_predictions = [
+    #     {
+    #         "position": i + 1,
+    #         "actual_token": tokenizer.decode([actual_id]),
+    #         "predicted_token": tokenizer.decode([predicted_id]),
+    #         "actual_token_probability": actual_probability,
+    #         "predicted_token_probability": predicted_probability,
+    #     }
+    #     for i, (actual_id, predicted_id, actual_probability, predicted_probability)
+    #     in enumerate(zip(
+    #         actual_ids.tolist(),
+    #         predicted_ids.tolist(),
+    #         actual_probs.tolist(),
+    #         predicted_probs.tolist(),
+    #     ))
+    # ]
+
     with FlopCounterMode(display=False) as flop_counter:
         model(**tokens, labels=tokens["input_ids"], use_cache=False).loss
     forward_gflops = flop_counter.get_total_flops() / 1e9
