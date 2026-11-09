@@ -70,6 +70,7 @@ python -c 'import sys; assert sys.version_info[:2] == (3, 10), sys.version'
 srun python -u "$PC_CODE_ROOT/explore/local.py" \
     --person all \
     --device cuda \
-    --output-dir "$PC_OUTPUT_PATH"
+    --output-dir "$PC_OUTPUT_PATH" \
+    --max-length 16384
 
 echo "Completed. Results are in $PC_OUTPUT_PATH/{Moritz,Refat,Barbara}/"
