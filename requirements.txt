@@ -15,4 +15,3 @@ pandas>=2.2,<4
 scikit-learn>=1.4,<2
 matplotlib>=3.8,<4
 tqdm>=4.66,<5
-tree-sitter-language-pack==0.10.0

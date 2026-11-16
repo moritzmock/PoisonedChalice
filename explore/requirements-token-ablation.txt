@@ -1,0 +1,2 @@
+# Required only for explore/token_ablation.py block parsing.
+tree-sitter-language-pack==0.10.0

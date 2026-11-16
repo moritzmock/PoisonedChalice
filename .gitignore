@@ -26,6 +26,7 @@ artifacts/
 !explore/test_token_ablation.py
 !explore/run_token_ablation.batch
 !explore/TOKEN_ABLATION.md
+!explore/requirements-token-ablation.txt
 !requirements-cluster.txt
 *err
 *out

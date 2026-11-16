@@ -48,8 +48,22 @@ export PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-8}"
 
 python - <<'PY'
+import importlib.metadata
+import sys
+
+expected = "0.10.0"
+try:
+    actual = importlib.metadata.version("tree-sitter-language-pack")
+    import tree_sitter_language_pack
+except (importlib.metadata.PackageNotFoundError, ImportError):
+    actual = None
+if actual != expected:
+    print(f"Required tree-sitter-language-pack=={expected}; found {actual or 'not installed'} in {sys.executable}", file=sys.stderr)
+    print("Install once in the cluster environment before submitting:", file=sys.stderr)
+    print("  python -m pip install -r explore/requirements-token-ablation.txt", file=sys.stderr)
+    raise SystemExit(2)
+
 import torch
-import tree_sitter_language_pack
 assert torch.cuda.is_available(), "CUDA is unavailable"
 torch.ones(1, device="cuda").add_(1)
 torch.cuda.synchronize()

@@ -27,12 +27,16 @@ All CSVs use `;` and preserve decoded token text, including whitespace and newli
 
 ## Cluster setup and submission
 
-Install the updated cluster requirements into the existing environment before submitting. The new dependency is `tree-sitter-language-pack==0.10.0` for all five language grammars:
+The block modes need one **additional package**: `tree-sitter-language-pack==0.10.0` (and its pip dependencies) for the five language parsers. It is scoped to this experiment in `explore/requirements-token-ablation.txt`. Install it **once in the existing cluster virtual environment** before submitting jobs; installing it in a local laptop environment does not install it on the cluster:
 
 ```bash
+module load python/3.10.8-gcc-12.1.0-linux-ubuntu22.04-zen2
 source /data/users/momock/PoisonedChalice/env/bin/activate
-python -m pip install -r requirements-cluster.txt
+python -m pip install -r explore/requirements-token-ablation.txt
+python -c 'import tree_sitter_language_pack; print("tree-sitter parser available")'
 ```
+
+Run these from the repository root on the cluster login node. The batch job checks the activated environment and prints the install command if the package is missing. The batch job does not run pip itself because the five submissions share one virtual environment.
 
 From the repository root, submit one job per language:
 
