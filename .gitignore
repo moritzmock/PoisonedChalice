@@ -22,6 +22,10 @@ artifacts/
 !explore/README.md
 !explore/test_local.py
 !explore/run_membership_scores.batch
+!explore/token_ablation.py
+!explore/test_token_ablation.py
+!explore/run_token_ablation.batch
+!explore/TOKEN_ABLATION.md
 !requirements-cluster.txt
 *err
 *out

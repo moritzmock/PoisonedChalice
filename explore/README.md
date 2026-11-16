@@ -1,5 +1,8 @@
 # Explore membership scores
 
+For the full training-split token and block removal experiment across all five
+languages, see [TOKEN_ABLATION.md](TOKEN_ABLATION.md).
+
 Moritz, Refat, and Barbara each receive 90 distinct inputs: 30 MAT functions,
 30 vulnerable functions, and 30 Python files comprising 15 members and 15
 non-members. Run your own allocation or score all three people together. All
