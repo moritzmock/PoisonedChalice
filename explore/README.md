@@ -1,7 +1,13 @@
 # Explore membership scores
 
+For a full-dataset bag-of-tokens comparison of members and non-members in all
+five languages, see [TOKEN_FREQUENCY.md](TOKEN_FREQUENCY.md).
+
 For the full training-split token and block removal experiment across all five
 languages, see [TOKEN_ABLATION.md](TOKEN_ABLATION.md).
+
+For the original/SATD-comment/all-comment comparison on the earlier NLBSE
+functions, see [COMMENT_ABLATION.md](COMMENT_ABLATION.md).
 
 Moritz, Refat, and Barbara each receive 90 distinct inputs: 30 MAT functions,
 30 vulnerable functions, and 30 Python files comprising 15 members and 15

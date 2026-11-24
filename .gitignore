@@ -27,6 +27,15 @@ artifacts/
 !explore/run_token_ablation.batch
 !explore/TOKEN_ABLATION.md
 !explore/requirements-token-ablation.txt
+!explore/analyze_block_membership.py
+!explore/test_analyze_block_membership.py
+!explore/token_frequency.py
+!explore/test_token_frequency.py
+!explore/comment_ablation.py
+!explore/test_comment_ablation.py
+!explore/run_comment_ablation.batch
+!explore/COMMENT_ABLATION.md
+explore/TOKEN_FREQUENCY.md
 !requirements-cluster.txt
 *err
 *out

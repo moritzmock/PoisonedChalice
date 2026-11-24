@@ -1,4 +1,3 @@
-import csv
 import copy
 from collections import Counter
 from contextlib import redirect_stdout
@@ -7,6 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
+
+from openpyxl import load_workbook
 
 from explore import local
 from explore.local import GROUPS, PEOPLE, prepare_allocations, run_experiment
@@ -224,9 +225,9 @@ class AllocationTests(unittest.TestCase):
 
 
 class ExperimentOutputTests(unittest.TestCase):
-    def test_csvs_contain_selected_content_scores_and_provenance(self):
+    def test_workbooks_contain_selected_content_scores_and_provenance(self):
         allocations = prepare_allocations(*make_rows())
-        scorer = Mock(side_effect=lambda content: -float(len(content)))
+        scorer = Mock(side_effect=lambda content: {"score": -float(len(content))})
         required_columns = {
             "person", "group", "sample_id", "content", "original_label",
             "membership", "content_hash", "source_dataset", "source_config",
@@ -238,10 +239,12 @@ class ExperimentOutputTests(unittest.TestCase):
             self.assertEqual(len(paths), 3)
             observed_groups = set()
             for path in paths:
-                with path.open(newline="", encoding="utf-8") as stream:
-                    reader = csv.DictReader(stream, delimiter=";")
-                    self.assertTrue(required_columns.issubset(reader.fieldnames))
-                    rows = list(reader)
+                workbook = load_workbook(path, read_only=True, data_only=True)
+                values = iter(workbook.active.values)
+                columns = next(values)
+                self.assertTrue(required_columns.issubset(columns))
+                rows = [dict(zip(columns, values_row)) for values_row in values]
+                workbook.close()
                 self.assertEqual(len(rows), 30)
                 group = rows[0]["group"]
                 observed_groups.add(group)
@@ -257,7 +260,7 @@ class ExperimentOutputTests(unittest.TestCase):
                 for row in rows:
                     self.assertEqual(row["person"], "Moritz")
                     self.assertEqual(row["group"], group)
-                    self.assertEqual(row["seed"], "42")
+                    self.assertEqual(row["seed"], 42)
                     self.assertEqual(float(row["score"]), -float(len(row["content"])))
                     self.assertTrue(row["source_dataset"])
                     self.assertTrue(row["source_revision"])
@@ -268,7 +271,13 @@ class ExperimentOutputTests(unittest.TestCase):
     def test_invocation_order_preserves_person_assignments_and_inputs(self):
         allocations = prepare_allocations(*make_rows(count=6), samples_per_group=2)
         original = copy.deepcopy(allocations)
-        scorer = lambda content: -float(len(content))
+        scorer = lambda content: {"score": -float(len(content))}
+
+        def workbook_rows(path):
+            workbook = load_workbook(path, read_only=True, data_only=True)
+            rows = list(workbook.active.values)
+            workbook.close()
+            return rows
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -283,8 +292,8 @@ class ExperimentOutputTests(unittest.TestCase):
             self.assertEqual(len({paths[0].parent for paths in forward.values()}), 3)
             for person in PEOPLE:
                 self.assertEqual(
-                    [path.read_bytes() for path in forward[person]],
-                    [path.read_bytes() for path in backward[person]],
+                    [workbook_rows(path) for path in forward[person]],
+                    [workbook_rows(path) for path in backward[person]],
                 )
 
         self.assertEqual(allocations, original)

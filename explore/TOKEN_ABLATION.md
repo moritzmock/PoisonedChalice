@@ -68,3 +68,49 @@ bash -n explore/run_token_ablation.batch
 ```
 
 The checks use synthetic sources and a tiny fake model. They do not download the public dataset or StarCoder2 weights.
+
+## Cross-validated block membership analysis
+
+After the parent and nested block runs have finished, analyze their local output:
+
+```bash
+python3 explore/analyze_block_membership.py
+```
+
+The default input is `data/results/token_ablation`. The script writes one
+directory per language under `data/results/token_ablation_analysis`; use
+`--input-dir`, `--output-dir`, or `--languages Python Rust` to change the paths
+or subset. It reads only completed `parent-blocks` and `nested-blocks` outputs.
+
+Each feature is **one exact tokenizer-ID sequence in one block mode**. A
+function contributes at most one presence count for that feature, even if the
+block occurs repeatedly. The script forms five stratified folds independently
+for each language. Identical source hashes stay in the same fold. In every
+fold, it selects blocks on the other four folds using at least five training
+functions and a smoothed member/non-member prevalence ratio of at least 2.
+It then counts those blocks and scores functions in the held-out fold. The
+SQLite `frequency` table filters rare candidates for faster reading; its
+label-free support filter cannot exclude a block that passes the training
+support threshold.
+
+For each language, the outputs are:
+
+| File | Contents |
+| --- | --- |
+| `blocks.csv` | Blocks selected in at least three folds and found in at least five held-out functions. Includes full text, a one-line preview, exact token IDs, held-out class counts, presence rates, smoothed prevalence ratio, and whether the held-out member rate is higher. |
+| `folds.csv` | Per-fold class counts, number of selected blocks, and held-out ROC-AUC for an additive score using training-fold log prevalence ratios. |
+| `fold_assignments.csv` | Function-to-fold assignments and labels for auditing the split. |
+| `summary.json` | Parameters, candidate and reported block counts, mean fold ROC-AUC, and pooled out-of-fold ROC-AUC. Mean fold AUC is the primary cross-validation metric. |
+
+The defaults can be adjusted with `--folds`, `--seed`,
+`--min-train-support`, `--min-train-lift`, `--min-selected-folds`, and
+`--min-validation-support`. These are exploratory associations: a higher
+held-out rate shows that an exact block appears more often among labelled
+members in these folds. It does not establish statistical significance or a
+causal effect on membership. The ROC-AUC measures how well the selected block
+presences discriminate labels out of fold; 0.5 is chance level. The separate
+ablation loss deltas are not used by this presence analysis.
+
+```bash
+python3 -m unittest explore.test_analyze_block_membership -v
+```
