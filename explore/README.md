@@ -9,6 +9,9 @@ languages, see [TOKEN_ABLATION.md](TOKEN_ABLATION.md).
 For the original/SATD-comment/all-comment comparison on the earlier NLBSE
 functions, see [COMMENT_ABLATION.md](COMMENT_ABLATION.md).
 
+For negative-loss membership scores on the full public training split across
+all five programming languages, see [FULL_MEMBERSHIP_SCORES.md](FULL_MEMBERSHIP_SCORES.md).
+
 Moritz, Refat, and Barbara each receive 90 distinct inputs: 30 MAT functions,
 30 vulnerable functions, and 30 Python files comprising 15 members and 15
 non-members. Run your own allocation or score all three people together. All

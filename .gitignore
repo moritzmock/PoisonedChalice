@@ -35,6 +35,10 @@ artifacts/
 !explore/test_comment_ablation.py
 !explore/run_comment_ablation.batch
 !explore/COMMENT_ABLATION.md
+!explore/full_membership_scores.py
+!explore/test_full_membership_scores.py
+!explore/run_full_membership_scores.batch
+!explore/FULL_MEMBERSHIP_SCORES.md
 explore/TOKEN_FREQUENCY.md
 !requirements-cluster.txt
 *err
