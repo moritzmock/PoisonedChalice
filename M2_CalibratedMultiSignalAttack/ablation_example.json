@@ -1,0 +1,4 @@
+{
+  "without_loss_512": {"exclude": ["loss_512"]},
+  "only_mink20_512": {"include": ["mink20_512"]}
+}
