@@ -17,6 +17,12 @@ artifacts/
 !tests/test_loss_experiments.py
 !tests/test_advanced_loss_experiments.py
 !tests/test_loss_ablation.py
+!tests/test_weighted_activation_probe.py
+!weighted_activation_probe/
+!weighted_activation_probe/*.py
+!weighted_activation_probe/README.md
+!train_weighted_activation_probe.py
+!run_weighted_activation_probe.batch
 !explore/
 !explore/local.py
 !explore/README.md
