@@ -1,0 +1,80 @@
+{
+  "dataset_id": "Poisoned-Chalice/ICSE-2027-public",
+  "dataset_revision": "65da2b20d2460959d387bb4b54763f4cf0b6c022",
+  "language": "Python",
+  "model_id": "bigcode/starcoder2-3b",
+  "model_revision": "733247c55e3f73af49ce8e9c7949bf14af205928",
+  "max_length": 1024,
+  "dtype": "torch.bfloat16",
+  "seed": 42,
+  "weighting_mode": "code-ngrams",
+  "ngram_config": {
+    "min_n": 1,
+    "max_n": 10,
+    "min_documents": 8,
+    "min_documents_per_class": 2,
+    "max_features_per_class": 5000,
+    "smoothing": 0.5,
+    "support_prior": 20.0,
+    "baseline_weight": 0.1,
+    "max_weight": 10.0,
+    "exclude_provenance": true
+  },
+  "train_rows": 10000,
+  "probe_fit_rows": 6000,
+  "probe_validation_rows": 2000,
+  "layer_selection_rows": 2000,
+  "final_evaluation_rows": 500,
+  "final_evaluation_policy": "all_visible",
+  "removed_cross_split_content_overlaps": 0,
+  "candidate_layers": [
+    0,
+    4,
+    8,
+    12,
+    17,
+    21,
+    25,
+    29
+  ],
+  "selected_layers": [
+    21,
+    17,
+    12,
+    29,
+    25
+  ],
+  "ngram_member_features": 5000,
+  "ngram_non_member_features": 5000,
+  "layer_selection_auc": {
+    "0": 0.626576,
+    "4": 0.6716310000000001,
+    "8": 0.71351,
+    "12": 0.734002,
+    "17": 0.738169,
+    "21": 0.7426090000000001,
+    "25": 0.7310869999999999,
+    "29": 0.733368
+  },
+  "layer_validation_auc": {
+    "0": 0.6285700000000001,
+    "4": 0.660578,
+    "8": 0.711036,
+    "12": 0.7261580000000001,
+    "17": 0.747302,
+    "21": 0.7467349999999999,
+    "25": 0.7285170000000001,
+    "29": 0.722341
+  },
+  "layer_regularization": {
+    "0": 0.01,
+    "4": 0.01,
+    "8": 0.01,
+    "12": 0.01,
+    "17": 0.01,
+    "21": 0.01,
+    "25": 0.01,
+    "29": 0.01
+  },
+  "final_evaluation_roc_auc": 0.7798479391756703
+}

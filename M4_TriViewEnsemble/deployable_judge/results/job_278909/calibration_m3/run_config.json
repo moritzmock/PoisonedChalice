@@ -1,0 +1,66 @@
+{
+  "created_at_utc": "2026-12-01T07:58:29.578348+00:00",
+  "data_manifest": {
+    "exact_train_validation_overlap": 0,
+    "label_counts": {
+      "train": {
+        "masked": 0,
+        "member": 3967,
+        "non-member": 4033
+      },
+      "validation": {
+        "masked": 0,
+        "member": 1033,
+        "non-member": 967
+      }
+    },
+    "ordered_content_hashes_sha256": {
+      "train": "e9ca2fca54abdbfcb533b484b676e28cf7fdaf023e80ecf4a5a635de516ca6c9",
+      "validation": "6c7885d45034c6f2af9061b68e285dc45603e4ec10392e06ae4639c60ef9743e"
+    },
+    "rows": {
+      "train": 8000,
+      "validation": 2000
+    }
+  },
+  "environment": {
+    "packages": {
+      "datasets": "4.8.5",
+      "numpy": "2.2.6",
+      "peft": "0.21.3",
+      "scikit-learn": "1.7.2",
+      "torch": "2.14.1+cu126",
+      "transformers": "5.20.2"
+    },
+    "platform": "Linux-7.0.0-38-generic-x86_64-with-glibc2.39",
+    "python": "3.10.8"
+  },
+  "model": {
+    "base_model": "Qwen/Qwen2.5-0.5B-Instruct",
+    "dtype": "bfloat16",
+    "lora_alpha": 16,
+    "lora_dropout": 0.05,
+    "lora_rank": 8,
+    "max_length": 1024,
+    "model_revision": "2b01de6d1108f9b2b5e46a726aa678a359b6c03b",
+    "target_modules": [
+      "q_proj",
+      "v_proj"
+    ],
+    "truncation_strategy": "head"
+  },
+  "source": {
+    "input_dir": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/deployable_judge/results/job_278909/calibration_data",
+    "kind": "parquet"
+  },
+  "training": {
+    "batch_size": 8,
+    "epochs": 3.0,
+    "eval_batch_size": 16,
+    "gradient_accumulation_steps": 2,
+    "learning_rate": 0.0002,
+    "seed": 2027,
+    "warmup_ratio": 0.05,
+    "weight_decay": 0.01
+  }
+}

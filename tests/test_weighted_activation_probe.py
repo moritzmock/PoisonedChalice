@@ -10,15 +10,22 @@ import torch
 from weighted_activation_probe import (
     ActivationFeatureExtractor,
     ContentSplit,
+    NgramWeightConfig,
     PythonSyntaxWeighter,
     WeightedProbeArtifact,
     WeightedActivationScorer,
     choose_candidate_layers,
     fit_weighted_probes,
+    fit_ngram_weighter,
     make_content_disjoint_split,
     pool_activation_features,
 )
-from train_weighted_activation_probe import load_labeled_split
+from train_weighted_activation_probe import (
+    build_token_weighter,
+    load_labeled_split,
+    parse_args,
+    select_evaluation_rows,
+)
 
 
 class PythonSyntaxWeightingTests(unittest.TestCase):
@@ -70,6 +77,83 @@ class ActivationPoolingTests(unittest.TestCase):
 
         self.assertEqual(features.dtype, torch.float32)
 
+    def test_pooling_preserves_two_directional_weight_channels(self):
+        hidden = torch.tensor([[[1.0], [3.0], [5.0]]])
+        attention_mask = torch.tensor([[1, 1, 1]])
+        token_weights = torch.tensor(
+            [[
+                [3.0, 1.0],
+                [1.0, 1.0],
+                [1.0, 3.0],
+            ]]
+        )
+
+        features = pool_activation_features(hidden, attention_mask, token_weights)
+
+        torch.testing.assert_close(features, torch.tensor([[3.0, 2.2, 3.8]]))
+
+
+class NgramWeightingTests(unittest.TestCase):
+    def test_fit_produces_directional_weights_for_exact_token_windows(self):
+        tokenizer = _FakeTokenizer()
+        texts = ["abx", "aby", "abz", "cdx", "cdy", "cdz"]
+        labels = [1, 1, 1, 0, 0, 0]
+
+        weighter = fit_ngram_weighter(
+            texts,
+            labels,
+            tokenizer,
+            config=NgramWeightConfig(
+                min_n=2,
+                max_n=2,
+                min_documents=2,
+                min_documents_per_class=0,
+                max_features_per_class=10,
+                exclude_provenance=False,
+            ),
+            max_length=16,
+        )
+        member_ids = tokenizer("abq")["input_ids"][0].tolist()
+        non_member_ids = tokenizer("cdq")["input_ids"][0].tolist()
+
+        member_weights = weighter.weights_for_token_ids(member_ids)
+        non_member_weights = weighter.weights_for_token_ids(non_member_ids)
+
+        self.assertEqual(member_weights.shape, (3, 2))
+        self.assertGreater(member_weights[0, 0], member_weights[0, 1])
+        self.assertGreater(non_member_weights[0, 1], non_member_weights[0, 0])
+
+    def test_code_mode_excludes_license_provenance_windows(self):
+        class WordTokenizer:
+            vocabulary = {"Apache": 1, "License": 2, "from": 3, ".": 4,
+                          "plain": 5, "code": 6}
+            reverse = {value: key for key, value in vocabulary.items()}
+
+            def __call__(self, text, **_kwargs):
+                return {"input_ids": [self.vocabulary[word] for word in text.split()]}
+
+            def decode(self, token_ids, **_kwargs):
+                return " ".join(self.reverse[token_id] for token_id in token_ids)
+
+        tokenizer = WordTokenizer()
+        weighter = fit_ngram_weighter(
+            ["Apache License from .", "Apache License from .",
+             "plain code", "plain code"],
+            [1, 1, 0, 0],
+            tokenizer,
+            config=NgramWeightConfig(
+                min_n=2,
+                max_n=2,
+                min_documents=2,
+                min_documents_per_class=0,
+                exclude_provenance=True,
+            ),
+            max_length=16,
+        )
+
+        self.assertNotIn((1, 2), weighter.member_weights)
+        self.assertIn((3, 4), weighter.member_weights)
+
 
 class _FakeTokenizer:
     def __call__(self, text, **_kwargs):
@@ -80,6 +164,9 @@ class _FakeTokenizer:
                 [[[index, index + 1] for index in range(len(text))]]
             ),
         }
+
+    def decode(self, token_ids, **_kwargs):
+        return " ".join(str(token_id) for token_id in token_ids)
 
 
 class _AddLayer(torch.nn.Module):
@@ -132,8 +219,49 @@ class ActivationExtractionTests(unittest.TestCase):
         self.assertEqual(len(layers), 8)
         self.assertEqual(len(set(layers)), 8)
 
+    def test_extractor_passes_token_ids_to_directional_ngram_weighter(self):
+        tokenizer = _FakeTokenizer()
+        weighter = fit_ngram_weighter(
+            ["abx", "aby", "abz", "cdx", "cdy", "cdz"],
+            [1, 1, 1, 0, 0, 0],
+            tokenizer,
+            config=NgramWeightConfig(
+                min_n=2,
+                max_n=2,
+                min_documents=2,
+                min_documents_per_class=0,
+                exclude_provenance=True,
+            ),
+            max_length=64,
+        )
+        extractor = ActivationFeatureExtractor(
+            model=_FakeModel(),
+            tokenizer=tokenizer,
+            layer_indices=[1],
+            max_length=64,
+            weighter=weighter,
+        )
+
+        features = extractor.extract(["abq"])
+
+        self.assertEqual(features[1].shape, (1, 6))
+
 
 class ProbeDataSplitTests(unittest.TestCase):
+    def test_full_validation_mode_keeps_every_visible_row_without_balancing(self):
+        frame = pd.DataFrame({
+            "label": [0, 0, 0, 1, 1, pd.NA], "content": list("abcdef")})
+        selected = select_evaluation_rows(frame, per_class=2, seed=42, all_visible=True)
+        self.assertEqual(selected.content.tolist(), list("abcde"))
+
+    def test_all_rows_mode_keeps_visible_and_masked_evaluation_rows(self):
+        frame = pd.DataFrame({
+            "label": [0, 1, pd.NA], "content": ["negative", "positive", "masked"]})
+        selected = select_evaluation_rows(
+            frame, per_class=2, seed=42, all_visible=False, all_rows=True)
+        self.assertEqual(selected.content.tolist(), ["negative", "positive", "masked"])
+        self.assertEqual(int(selected.label.isna().sum()), 1)
+
     def test_split_is_stratified_deterministic_and_content_disjoint(self):
         texts = ["n0", "n1", "n2", "n3", "m0", "m1", "m2", "m3", "m0"]
         labels = [0, 0, 0, 0, 1, 1, 1, 1, 1]
@@ -172,6 +300,12 @@ class ProbeDataSplitTests(unittest.TestCase):
 
 
 class ExperimentRevisionTests(unittest.TestCase):
+    def test_training_defaults_to_code_oriented_ngram_weights(self):
+        with patch("sys.argv", ["train_weighted_activation_probe.py"]):
+            args = parse_args()
+
+        self.assertEqual(args.weighting_mode, "code-ngrams")
+
     def test_dataset_loader_uses_the_pinned_revision(self):
         frame = pd.DataFrame(
             {
@@ -189,6 +323,59 @@ class ExperimentRevisionTests(unittest.TestCase):
             "dataset/id", "Python", split="train", revision="dataset-commit"
         )
         self.assertEqual(len(loaded), 2)
+
+    def test_dataset_loader_can_preserve_masked_evaluation_rows(self):
+        frame = pd.DataFrame({
+            "sample_id": ["n", "m", "hidden"],
+            "content": ["x = 0", "x = 1", "x = 2"],
+            "membership": ["non-member", "member", None],
+        })
+        with patch("train_weighted_activation_probe.load_dataset") as loader:
+            loader.return_value.to_pandas.return_value = frame
+            loaded = load_labeled_split(
+                "dataset/id", "dataset-commit", "validation", include_masked=True)
+        self.assertEqual(len(loaded), 3)
+        self.assertEqual(int(loaded.label.isna().sum()), 1)
+
+    def test_dataset_loader_accepts_local_parquet_splits(self):
+        frame = pd.DataFrame({
+            "sample_id": ["n", "m"], "content": ["x = 0", "x = 1"],
+            "membership": ["non-member", "member"],
+        })
+        with TemporaryDirectory() as folder:
+            frame.to_parquet(Path(folder) / "train.parquet", index=False)
+            loaded = load_labeled_split(
+                "unused", "unused", "train", input_dir=Path(folder))
+        self.assertEqual(loaded.sample_id.tolist(), ["n", "m"])
+
+    def test_ngram_discovery_uses_only_probe_fit_rows(self):
+        class RecordingTokenizer(_FakeTokenizer):
+            def __init__(self):
+                self.seen = []
+
+            def __call__(self, text, **kwargs):
+                self.seen.append(text)
+                return super().__call__(text, **kwargs)
+
+        tokenizer = RecordingTokenizer()
+        texts = ["fit-member", "validation-member", "selection-member",
+                 "fit-nonmember", "validation-nonmember", "selection-nonmember"]
+
+        build_token_weighter(
+            texts,
+            [1, 1, 1, 0, 0, 0],
+            fit_indices=(0, 3),
+            tokenizer=tokenizer,
+            weighting_mode="code-ngrams",
+            max_length=64,
+            min_n=1,
+            max_n=2,
+            min_documents=1,
+            min_documents_per_class=0,
+            max_features_per_class=20,
+        )
+
+        self.assertEqual(tokenizer.seen, ["fit-member", "fit-nonmember"])
 
 
 class LinearProbeTests(unittest.TestCase):
@@ -252,6 +439,52 @@ class LinearProbeTests(unittest.TestCase):
         np.testing.assert_allclose(
             loaded.predict_scores(features), artifact.predict_scores(features)
         )
+
+    def test_artifact_round_trip_preserves_ngram_scoring_configuration(self):
+        tokenizer = _FakeTokenizer()
+        model = _FakeModel()
+        texts = ["abx", "aby", "abz", "cdx", "cdy", "cdz"]
+        labels = np.array([1, 1, 1, 0, 0, 0])
+        weighter = fit_ngram_weighter(
+            texts,
+            labels,
+            tokenizer,
+            config=NgramWeightConfig(
+                min_n=2,
+                max_n=2,
+                min_documents=2,
+                min_documents_per_class=0,
+                exclude_provenance=True,
+            ),
+            max_length=64,
+        )
+        features = ActivationFeatureExtractor(
+            model, tokenizer, [1], max_length=64, weighter=weighter
+        ).extract(texts)
+        artifact = fit_weighted_probes(
+            features,
+            labels,
+            ContentSplit((0, 3), (1, 4), (2, 5), ()),
+            model_id="synthetic/model",
+            model_revision="model-commit",
+            dataset_id="synthetic/dataset",
+            dataset_revision="dataset-commit",
+            max_length=64,
+            top_k=1,
+            token_weighter=weighter,
+        )
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "ngram-probe.joblib"
+            artifact.save(path)
+            loaded = WeightedProbeArtifact.load(path)
+
+        score = WeightedActivationScorer(model, tokenizer, loaded).score("abq")
+
+        self.assertEqual(loaded.weighting_mode, "code-ngrams")
+        self.assertIsNotNone(loaded.token_weighter)
+        self.assertGreaterEqual(score, 0.0)
+        self.assertLessEqual(score, 1.0)
 
 
 class CompetitionScorerTests(unittest.TestCase):

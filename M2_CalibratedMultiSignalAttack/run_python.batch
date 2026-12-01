@@ -32,9 +32,14 @@ PC_DATASET_ID="${PC_DATASET_ID:-Poisoned-Chalice/ICSE-2027-public}"
 PC_DATASET_REVISION="${PC_DATASET_REVISION:-main}"
 PC_MODEL_REVISION="${PC_MODEL_REVISION:-main}"
 PC_DTYPE="${PC_DTYPE:-bfloat16}"
+PC_EXTRACTION_PROFILE="${PC_EXTRACTION_PROFILE:-full}"
 PC_CHECKPOINT_EVERY="${PC_CHECKPOINT_EVERY:-100}"
 PC_ANALYSIS_ONLY="${PC_ANALYSIS_ONLY:-0}"
 PC_RUN_ABLATIONS="${PC_RUN_ABLATIONS:-0}"
+PC_RUN_REDUCTION="${PC_RUN_REDUCTION:-0}"
+PC_REDUCTION_EXCLUDE="${PC_REDUCTION_EXCLUDE:-}"
+PC_ANALYZE_TIMING="${PC_ANALYZE_TIMING:-0}"
+PC_ANALYSIS_FOLDS="${PC_ANALYSIS_FOLDS:-0}"
 PC_VALIDATION_SHORTLIST="${PC_VALIDATION_SHORTLIST:-full}"
 PC_ANALYSIS_PATH="${PC_ANALYSIS_PATH:-${PC_OUTPUT_PATH}/analysis_${SLURM_JOB_ID:-manual}}"
 
@@ -43,9 +48,16 @@ cd "$PC_CODE_ROOT"
 # Capture all subsequent job output inside M2 as well as Slurm's initial stdout/stderr.
 exec > >(tee -a "$PC_CODE_ROOT/logs/job_${SLURM_JOB_ID:-manual}.log") 2>&1
 
-module purge
-module load python/3.10.8-gcc-12.1.0-linux-ubuntu22.04-zen2
-module load cuda/11.8
+if command -v module >/dev/null 2>&1; then
+    module purge
+    module load python/3.10.8-gcc-12.1.0-linux-ubuntu22.04-zen2
+    module load cuda/11.8
+elif [[ "$PC_ANALYSIS_ONLY" != "1" ]]; then
+    echo "Cluster module command unavailable; cannot initialize a GPU extraction environment." >&2
+    exit 1
+else
+    echo "Cluster module command unavailable; using the existing analysis environment directly."
+fi
 if [[ ! -f "$PC_VENV_PATH/bin/activate" ]]; then
     echo "Missing environment: $PC_VENV_PATH/bin/activate" >&2
     exit 1
@@ -64,9 +76,9 @@ export MKL_NUM_THREADS="$OMP_NUM_THREADS"
 echo "Job: ${SLURM_JOB_ID:-manual}; host: $(hostname)"
 echo "Code: $PC_CODE_ROOT; environment: $PC_VENV_PATH"
 echo "Dataset: $PC_DATASET_ID ($PC_DATASET_REVISION), Python train + validation, no row limit"
-echo "Model: bigcode/starcoder2-3b ($PC_MODEL_REVISION), $PC_DTYPE"
+echo "Model: bigcode/starcoder2-3b ($PC_MODEL_REVISION), $PC_DTYPE; extraction profile: $PC_EXTRACTION_PROFILE"
 echo "Raw data/features: $PC_OUTPUT_PATH; cache: $PC_HF_HOME"
-echo "Analysis: $PC_ANALYSIS_PATH; ablations: $PC_RUN_ABLATIONS; shortlist: $PC_VALIDATION_SHORTLIST"
+echo "Analysis: $PC_ANALYSIS_PATH; folds: $PC_ANALYSIS_FOLDS; ablations: $PC_RUN_ABLATIONS; reduction: $PC_RUN_REDUCTION; reduction-exclude: ${PC_REDUCTION_EXCLUDE:-<none>}; timing: $PC_ANALYZE_TIMING; shortlist: $PC_VALIDATION_SHORTLIST"
 python --version
 python -c 'import datasets, transformers, torch, pyarrow, pandas, numpy, sklearn, matplotlib, joblib, threadpoolctl; print("Dependencies available")'
 
@@ -76,6 +88,7 @@ if [[ "$PC_ANALYSIS_ONLY" != "1" ]]; then
     srun python -u "$PC_CODE_ROOT/extract_python.py" \
         --dataset-id "$PC_DATASET_ID" --dataset-revision "$PC_DATASET_REVISION" \
         --model-revision "$PC_MODEL_REVISION" --dtype "$PC_DTYPE" --device cuda \
+        --profile "$PC_EXTRACTION_PROFILE" \
         --checkpoint-every "$PC_CHECKPOINT_EVERY" \
         --cache-dir "$PC_HF_HOME" --output-dir "$PC_OUTPUT_PATH"
 fi
@@ -84,8 +97,18 @@ analysis_args=()
 if [[ "$PC_RUN_ABLATIONS" == "1" ]]; then
     analysis_args+=(--ablations)
 fi
+if [[ "$PC_RUN_REDUCTION" == "1" ]]; then
+    analysis_args+=(--reduce-features)
+    if [[ -n "$PC_REDUCTION_EXCLUDE" ]]; then
+        analysis_args+=(--reduction-exclude "$PC_REDUCTION_EXCLUDE")
+    fi
+fi
+if [[ "$PC_ANALYZE_TIMING" == "1" ]]; then
+    analysis_args+=(--analyze-timing)
+fi
 srun python -u "$PC_CODE_ROOT/analyze_python.py" \
     --run-dir "$PC_OUTPUT_PATH" --output-dir "$PC_ANALYSIS_PATH" \
-    --threads "$OMP_NUM_THREADS" --validation-shortlist "$PC_VALIDATION_SHORTLIST" \
+    --threads "$OMP_NUM_THREADS" --folds "$PC_ANALYSIS_FOLDS" \
+    --validation-shortlist "$PC_VALIDATION_SHORTLIST" \
     "${analysis_args[@]}"
 echo "Completed. Data/features: $PC_OUTPUT_PATH; analysis: $PC_ANALYSIS_PATH"

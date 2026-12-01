@@ -282,9 +282,11 @@ def export_results(output_dir: Path, allocations: dict, people: tuple[str, ...])
         writer.writerows(comparisons)
     comparison_csv_temp.replace(comparison_csv_path)
     from openpyxl import Workbook
+    from explore.comment_score_distributions import add_distribution_sheets
 
-    workbook = Workbook(write_only=True)
-    comparison_sheet = workbook.create_sheet("Comparison")
+    workbook = Workbook()
+    comparison_sheet = workbook.active
+    comparison_sheet.title = "Comparison"
     comparison_sheet.freeze_panes = "A2"
     comparison_sheet.append(COMPARISON_COLUMNS)
     for row in comparisons:
@@ -294,6 +296,7 @@ def export_results(output_dir: Path, allocations: dict, people: tuple[str, ...])
     sheet.append(OUTPUT_COLUMNS)
     for row in rows:
         sheet.append([row[column] for column in OUTPUT_COLUMNS])
+    add_distribution_sheets(workbook, output_dir / "plots")
     xlsx_path = output_dir / "scores.xlsx"
     xlsx_temp = xlsx_path.with_suffix(".tmp.xlsx")
     workbook.save(xlsx_temp)

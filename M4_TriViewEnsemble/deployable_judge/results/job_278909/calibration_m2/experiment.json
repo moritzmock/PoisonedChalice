@@ -1,0 +1,10 @@
+{
+  "dataset_commit": "65da2b20d2460959d387bb4b54763f4cf0b6c022",
+  "model_commit": "733247c55e3f73af49ce8e9c7949bf14af205928",
+  "base_train_rows": 8000,
+  "calibration_rows": 2000,
+  "selected_epoch": 115,
+  "internal_tuning_auc": 0.6819140464266324,
+  "seed": 42,
+  "higher_score_means": "member"
+}

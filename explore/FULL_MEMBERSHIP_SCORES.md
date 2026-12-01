@@ -36,11 +36,22 @@ completed rows. Do not run two jobs against the same output directory at once.
 
 ## Output
 
-`all_languages.xlsx` has five worksheets named `Go`, `Java`, `Python`,
-`Ruby`, and `Rust`, with one row per dataset source. The main columns are
+`all_languages.xlsx` has data worksheets named `Go`, `Java`, `Python`, `Ruby`,
+and `Rust`, with one row per dataset source. Each data worksheet is followed by
+a `<Language> score chart` worksheet. Each chart has two lines for member and
+non-member negative-loss scores, sorted independently from smallest to largest
+against rank within its class. The Excel charts have visible numeric rank and
+score axes; XlsxWriter is required to create them. Rows without a finite score
+are excluded from the charts. The main data columns are
 `membership`, `label`, `loss`, `score`, `confidence`, `token_count`, and
 `status`. Provenance includes the source row, stable sample ID, SHA-256 hash,
 dataset and model revisions, device, precision, and maximum token length.
+
+Each language chart worksheet also has a stacked count chart below its rank
+chart. It groups scores into shared 0.2-wide intervals, stacks member and
+non-member counts, and labels each nonempty segment with its absolute count in
+black. The interval start and both counts are listed in columns E–G below the
+charts.
 
 Each `<Language>/scores.csv` contains the corresponding worksheet rows with
 semicolon (`;`) separators. Each language also has a `state.sqlite` checkpoint
@@ -49,6 +60,13 @@ current language, rows completed, and any failure; the SLURM log shows a
 per-language progress bar. `content_preview_json` shows the first
 300 source characters with whitespace escaped. The full source is available
 by `source_row` in the pinned dataset; it is not duplicated in the workbook.
+
+To add or refresh the charts in an already downloaded workbook without running
+the model again:
+
+```bash
+python -m explore.membership_score_charts data/results/full_membership_scores/all_languages.xlsx
+```
 
 If a source has fewer than two scored tokens, it remains in the output with
 `status=too_short` and no numeric score. Unexpected membership labels stop

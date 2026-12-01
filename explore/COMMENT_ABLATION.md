@@ -70,6 +70,17 @@ The SATD columns are blank for vulnerable functions, which have only the two
 requested versions. The same wide table is saved as `comparison.csv` with
 `;` separators.
 
+Three distribution worksheets show the original, SATD-comment-removed, and
+all-comment-removed scores for the same SATD-labelled functions. Each contains
+a labelled plot with black absolute counts above the bars and a count table.
+The plots use shared, left-closed 0.1-wide score bins and the same vertical
+scale. To refresh the plots in an existing workbook and export the standalone
+PNGs, run:
+
+```bash
+python -m explore.comment_score_distributions data/results/comment_ablation/scores.xlsx
+```
+
 The workbook's **Variants** sheet and `scores.csv` contain one row per scored
 version, with additional forward time and GFLOP columns. Every version's exact source is saved in
 `sources/<Person>/<Group>/<Sample ID>/<Variant>.txt`; adjacent

@@ -13,9 +13,15 @@ import torch
 from openpyxl import load_workbook
 
 from explore.full_membership_scores import (
-    LANGUAGES, export_language_csv, export_workbook, open_state,
+    CHART_SHEETS, LANGUAGES, export_language_csv, export_workbook, open_state,
     main, score_language, score_source,
 )
+from explore.membership_score_charts import (
+    CHART_DATA_HEADER_ROW, add_charts_to_file, score_bin_counts,
+)
+
+EXPECTED_SHEETS = tuple(name for language in LANGUAGES
+                        for name in (language, CHART_SHEETS[language]))
 
 
 class FakeEncoding(dict):
@@ -42,6 +48,16 @@ def config(language, rows=2, max_length=16):
 
 
 class FullMembershipTests(unittest.TestCase):
+    def test_shared_score_bins_include_boundaries_and_empty_intervals(self):
+        histogram = score_bin_counts({
+            "member": [-0.4, -0.2, -0.01],
+            "non-member": [-0.81, -0.41, -0.2, -0.19],
+        })
+        self.assertEqual(histogram, [
+            (-1.0, 0, 1), (-0.8, 0, 0), (-0.6, 0, 1),
+            (-0.4, 1, 0), (-0.2, 2, 2),
+        ])
+
     def test_score_is_negative_model_loss(self):
         result = score_source("one two three", FakeModel(), FakeTokenizer(),
                               torch.device("cpu"), 2)
@@ -95,15 +111,45 @@ class FullMembershipTests(unittest.TestCase):
 
             self.assertEqual(len(calls), 10)
             workbook_path = export_workbook(root, configs)
-            workbook = load_workbook(workbook_path, read_only=True)
-            self.assertEqual(tuple(workbook.sheetnames), LANGUAGES)
-            for sheet in workbook:
+            workbook = load_workbook(workbook_path)
+            self.assertEqual(workbook.active.title, CHART_SHEETS["Python"])
+            self.assertEqual(tuple(workbook.sheetnames), EXPECTED_SHEETS)
+            for language in LANGUAGES:
+                sheet = workbook[language]
                 rows = list(sheet.values)
                 self.assertEqual(len(rows), 3)
                 self.assertEqual(rows[1][0], sheet.title)
                 self.assertEqual(rows[1][6], -2)
                 self.assertEqual(rows[2][3], "non-member")
+            for language in LANGUAGES:
+                chart_sheet = workbook[CHART_SHEETS[language]]
+                self.assertEqual(len(chart_sheet._charts), 2)
+                data_row = CHART_DATA_HEADER_ROW + 2
+                self.assertEqual(chart_sheet[f"A{data_row}"].value, 1)
+                self.assertEqual(chart_sheet[f"B{data_row}"].value, -2)
+                self.assertEqual(chart_sheet[f"C{data_row}"].value, -3)
+                self.assertEqual(chart_sheet._charts[0].scatterStyle, "lineMarker")
+                self.assertEqual(chart_sheet._charts[0].x_axis.tickLblPos, "low")
+                self.assertEqual(chart_sheet._charts[0].y_axis.tickLblPos, "low")
+                self.assertEqual(chart_sheet._charts[1].type, "col")
+                self.assertEqual(chart_sheet._charts[1].grouping, "stacked")
+                self.assertEqual(len(chart_sheet._charts[1].series), 2)
+                for series in chart_sheet._charts[1].series:
+                    self.assertTrue(series.dLbls.showVal)
+                    self.assertEqual(series.dLbls.dLblPos, "ctr")
+                self.assertEqual(chart_sheet[f"E{data_row}"].value, -3)
+                self.assertEqual(chart_sheet[f"G{data_row}"].value, 1)
             self.assertEqual(workbook["Go"]["C2"].value, "=1+1")
+            self.assertEqual(workbook["Go"]["C2"].data_type, "s")
+            workbook.close()
+            self.assertEqual(add_charts_to_file(workbook_path),
+                             {language: {"member": 1, "non-member": 1}
+                              for language in LANGUAGES})
+            workbook = load_workbook(workbook_path)
+            self.assertEqual(workbook.active.title, CHART_SHEETS["Python"])
+            self.assertTrue(all(len(workbook[CHART_SHEETS[language]]._charts) == 2
+                                for language in LANGUAGES))
+            self.assertEqual(tuple(workbook.sheetnames), EXPECTED_SHEETS)
             self.assertEqual(workbook["Go"]["C2"].data_type, "s")
             workbook.close()
             connection, start = open_state(root / "Go", configs["Go"])
@@ -157,7 +203,7 @@ class FullMembershipTests(unittest.TestCase):
             self.assertEqual(status["state"], "complete")
             self.assertEqual(status["workbook"], str(root / "all_languages.xlsx"))
             workbook = load_workbook(root / "all_languages.xlsx", read_only=True)
-            self.assertEqual(tuple(workbook.sheetnames), LANGUAGES)
+            self.assertEqual(tuple(workbook.sheetnames), EXPECTED_SHEETS)
             workbook.close()
 
 

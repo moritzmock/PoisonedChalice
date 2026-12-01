@@ -4,6 +4,7 @@ Run: python -m unittest discover -s M2_CalibratedMultiSignalAttack -p 'test_*.py
 """
 
 import importlib.util
+import json
 import os
 import subprocess
 import tempfile
@@ -21,9 +22,11 @@ from analyze_python import main as analyze_main
 from analyze_python import custom_ablation_sets, make_folds, metric_bootstrap, prepare, split_for_analysis
 from analyze_python import run_analysis
 from extract_python import duplicate_report, extract_pending, snapshot_frame
+from evaluate_forward20 import feature_agreement
 from features import configure_model, featurize
-from schema import FEATURES, GROUPS, LENGTHS, SIGNALS, ablation_sets, label_value
+from schema import FEATURES, FORWARD_20, GROUPS, LENGTHS, SIGNALS, ablation_sets, extraction_profiles, label_value
 from storage import FeatureStore, ROOT, write_json
+from train_probe52 import SignalPreprocessor, SignalProbe, make_internal_split
 
 
 class FixtureTokenizer:
@@ -126,6 +129,54 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(no_grad["gradient_status"], "unavailable")
         self.assertTrue(np.isfinite(no_grad["loss_512"]))
 
+    def test_forward_profiles_disable_gradients_and_match_full_features(self):
+        torch.manual_seed(9)
+        model, tokenizer = FixtureModel(), FixtureTokenizer()
+        text = "forward profile fixture\n" * 100
+        params = configure_model(model, gradient=True)
+        full = featurize(text, tokenizer, model, params, "cpu")
+        profile = extraction_profiles()["forward_512"]
+        params = configure_model(model, gradient=profile["gradient"])
+        forward = featurize(
+            text, tokenizer, model, params, "cpu",
+            selected_features=profile["features"], maximum_prefix=profile["maximum_prefix"],
+            compute_gradient=profile["gradient"],
+        )
+        self.assertEqual(params, [])
+        self.assertEqual(forward["gradient_status"], "disabled")
+        self.assertTrue(all(not parameter.requires_grad for parameter in model.parameters()))
+        self.assertEqual(forward["context_tokens"], 512)
+        for feature in profile["features"]:
+            self.assertAlmostEqual(forward[feature], full[feature], places=5, msg=feature)
+        self.assertTrue(np.isnan(forward["loss_1024"]))
+
+    def test_forward20_agreement_is_paired_by_sample_key_and_detects_drift(self):
+        reference = synthetic_frame().iloc[:8].copy()
+        compact = reference.sample(frac=1, random_state=7).reset_index(drop=True)
+        agreement = feature_agreement(compact, reference)
+        self.assertEqual(tuple(agreement.feature), FORWARD_20)
+        self.assertEqual(int(agreement.mismatched_rows.sum()), 0)
+        compact.loc[0, FORWARD_20[0]] += 1.0
+        disagreement = feature_agreement(compact, reference)
+        self.assertEqual(int(disagreement.mismatched_rows.sum()), 1)
+
+    def test_probe52_contract_preprocessing_and_content_split(self):
+        frame = synthetic_frame()
+        train = frame[frame.split == "train"].reset_index(drop=True)
+        fit, tune = make_internal_split(train, 42)
+        self.assertEqual(len(fit) + len(tune), len(train))
+        self.assertFalse(set(train.iloc[fit].content_sha256) & set(train.iloc[tune].content_sha256))
+        processor = SignalPreprocessor().fit(train.iloc[fit])
+        original = processor.transform(train.iloc[tune])
+        changed = train.iloc[tune].copy()
+        changed.loc[:, "loss_512"] += 1000
+        self.assertEqual(processor.state()["columns"], list(SIGNALS))
+        self.assertTrue(np.allclose(processor.mean.to_numpy(), SignalPreprocessor().fit(train.iloc[fit]).mean))
+        self.assertFalse(np.allclose(original, processor.transform(changed)))
+        model = SignalProbe(hidden=16, dropout=0.2)
+        self.assertEqual(sum(parameter.numel() for parameter in model.parameters()), 865)
+        self.assertEqual(tuple(model(torch.zeros(3, len(SIGNALS))).shape), (3,))
+
     def test_batch_normalization_and_missing_values(self):
         frame = synthetic_frame().iloc[:4].copy()
         frame.loc[:, "gnorm"] = np.nan
@@ -209,7 +260,7 @@ class PipelineTests(unittest.TestCase):
             root = Path(directory)
             binaries = root / "bin"
             binaries.mkdir()
-            for name in ("module", "python", "srun"):
+            for name in ("python", "srun"):
                 path = binaries / name
                 path.write_text('#!/bin/bash\nprintf "%s " "' + name + '" "$@" >> "$M2_COMMAND_LOG"\nprintf "\\n" >> "$M2_COMMAND_LOG"\n')
                 path.chmod(0o755)
@@ -281,7 +332,9 @@ class PipelineTests(unittest.TestCase):
         with threadpool_limits(limits=1):
             analyze_main(["--run-dir", str(root), "--folds", "3", "--threads", "1", "--bootstrap", "20",
                           "--permutation-repeats", "1", "--ablations", "--ablation-config", str(root / "custom.json"),
-                          "--validation-shortlist", "full,without_gradient,prefix_512_no_gradient"])
+                          "--validation-shortlist", "full,without_gradient,prefix_512_no_gradient",
+                          "--reduce-features", "--feature-budgets", "3,5", "--inner-folds", "2",
+                          "--reduction-exclude", "gnorm", "--analyze-timing"])
         output = root / "analysis"
         predictions = pd.read_parquet(output / "validation_predictions.parquet")
         self.assertEqual(len(predictions), 32)
@@ -290,6 +343,22 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(pd.read_csv(output / "ablation_cv.csv")), len(ablation_sets()) + 1)
         self.assertEqual(len(pd.read_csv(output / "diagnostics" / "single_signal_auc.csv")), 57)
         self.assertTrue((output / "diagnostics" / "signal_distributions.pdf").stat().st_size > 1000)
+        reduction = pd.read_csv(output / "reduction_nested_cv.csv")
+        self.assertEqual(set(reduction.method),
+                         {"full", "without_gradient", "prefix_512_no_gradient", "compact_3", "compact_5"})
+        self.assertTrue((reduction.pooled_oof_auc >= 0).all())
+        reduction_config = json.loads((output / "reduction.json").read_text())
+        self.assertEqual(len(reduction_config["final_feature_sets"]["compact_3"]), 3)
+        self.assertEqual(reduction_config["selection_scope"],
+                         "training rows only; validation labels were not used")
+        self.assertEqual(reduction_config["excluded_features"], ["gnorm"])
+        self.assertTrue(all("gnorm" not in columns for name, columns in
+                            reduction_config["final_feature_sets"].items()
+                            if name.startswith("compact_")))
+        timing = pd.read_csv(output / "timing_cv.csv")
+        self.assertEqual(set(timing.method),
+                         {"raw_extraction_time", "length_adjusted_extraction_time", "token_length"})
+        self.assertTrue((output / "timing_oof_predictions.parquet").exists())
         saved = joblib_load(output / "models" / "full.joblib")
         validation = frame[frame.split == "validation"]
         replayed = saved["model"].predict_proba(prepare(validation, saved["columns"])[0])[:, 1]

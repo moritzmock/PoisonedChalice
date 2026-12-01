@@ -23,7 +23,12 @@ class WeightedActivationScorer:
         weighter: PythonSyntaxWeighter | None = None,
     ) -> None:
         self.artifact = artifact
-        artifact_weighter = PythonSyntaxWeighter(WeightConfig(**artifact.weight_config))
+        stored_weighter = getattr(artifact, "token_weighter", None)
+        artifact_weighter = (
+            stored_weighter
+            if stored_weighter is not None
+            else PythonSyntaxWeighter(WeightConfig(**artifact.weight_config))
+        )
         self.extractor = ActivationFeatureExtractor(
             model=model,
             tokenizer=tokenizer,

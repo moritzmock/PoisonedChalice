@@ -1,0 +1,24 @@
+{
+  "elapsed_seconds": 888.834231376648,
+  "validation_masked_rows": 0,
+  "validation_rows_predicted": 2000,
+  "validation_visible": {
+    "average_precision": 0.6951144178580948,
+    "balanced_accuracy_at_0_5": 0.647163761336095,
+    "confusion_matrix_at_0_5": [
+      [
+        572,
+        395
+      ],
+      [
+        307,
+        726
+      ]
+    ],
+    "members": 1033,
+    "n": 2000,
+    "non_members": 967,
+    "roc_auc": 0.707940447146943
+  },
+  "warning": "Validation metrics use only public labels. Masked validation rows receive predictions but do not contribute to metrics."
+}

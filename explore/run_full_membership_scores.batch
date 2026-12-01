@@ -50,7 +50,7 @@ python - <<'PY'
 import importlib.util
 import sys
 
-for name in ("torch", "datasets", "transformers", "openpyxl", "tqdm"):
+for name in ("torch", "datasets", "transformers", "openpyxl", "xlsxwriter", "tqdm"):
     if importlib.util.find_spec(name) is None:
         print(f"Missing {name} in {sys.executable}; install requirements-cluster.txt", file=sys.stderr)
         raise SystemExit(2)

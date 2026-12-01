@@ -69,7 +69,10 @@ class PythonSyntaxWeighter:
         return weights
 
     def token_weights(
-        self, source: str, offsets: Iterable[tuple[int, int]]
+        self,
+        source: str,
+        offsets: Iterable[tuple[int, int]],
+        _token_ids: Iterable[int] | None = None,
     ) -> np.ndarray:
         """Project character weights onto tokenizer character-offset spans."""
         character_weights = self.character_weights(source)

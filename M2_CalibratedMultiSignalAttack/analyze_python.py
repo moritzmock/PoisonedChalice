@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.inspection import permutation_importance
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.metrics import roc_auc_score, roc_curve
 from sklearn.model_selection import StratifiedGroupKFold
 from threadpoolctl import threadpool_limits
@@ -195,6 +195,250 @@ def cross_validate(train, columns, spec, folds, seed, repeats=0):
     }, predictions, normalizers, importances
 
 
+def _fit_predict(fit, heldout, columns, spec, seed):
+    """Fit one fixed candidate without allowing held-out labels into selection."""
+    xfit, _ = prepare(fit, columns)
+    xheldout, _ = prepare(heldout, columns)
+    model = make_model(spec, seed).fit(xfit, fit.y.astype(int))
+    return model.predict_proba(xheldout)[:, 1]
+
+
+def _uncorrelated_ranking(train, importance, threshold, columns=FEATURES):
+    """Rank on held-out-fold importance, retaining one representative per correlation cluster."""
+    means = importance.groupby("feature").auc_drop.mean().to_dict()
+    columns = tuple(columns)
+    order = sorted(columns, key=lambda column: (-means.get(column, float("-inf")), columns.index(column)))
+    raw = train.loc[:, list(columns)].astype(float).replace([np.inf, -np.inf], np.nan)
+    correlation = raw.corr(method="spearman").abs().fillna(0.0)
+    selected, rejected = [], []
+    for column in order:
+        representative = next((kept for kept in selected if correlation.at[column, kept] >= threshold), None)
+        if representative is None:
+            selected.append(column)
+        else:
+            rejected.append({"feature": column, "representative": representative,
+                             "absolute_spearman": float(correlation.at[column, representative])})
+    return selected, rejected, means
+
+
+def _efficiency_profile(columns):
+    prefixes = [int(match.group(1)) for column in columns
+                if (match := re.search(r"_(512|1024|2048)$", column))]
+    return {
+        "feature_count": len(columns),
+        "requires_gradient": "gnorm" in columns,
+        "maximum_prefix": max(prefixes, default=0),
+        "columns": list(columns),
+    }
+
+
+def reduction_analysis(train, output, folds, spec, seed, budgets=(5, 10, 20),
+                       inner_folds=3, correlation_threshold=0.95,
+                       noninferiority_margin=0.01, bootstrap=1000,
+                       excluded_features=()):
+    """Nested grouped-CV evaluation of correlation-pruned feature budgets.
+
+    Feature ranking happens only in each outer fold's fitting partition. The
+    outer held-out labels are used only to evaluate the complete selection
+    procedure. A final deployable ranking is then learned from all training
+    rows; it is not presented as an independent performance estimate.
+    """
+    output = Path(output)
+    budgets = tuple(sorted(set(int(value) for value in budgets)))
+    excluded_features = tuple(dict.fromkeys(excluded_features))
+    if not set(excluded_features).issubset(FEATURES):
+        raise ValueError("Reduction exclusions must be members of the 57-field feature contract")
+    feature_pool = tuple(column for column in FEATURES if column not in excluded_features)
+    if not folds or inner_folds < 2 or not budgets or min(budgets) < 1:
+        raise ValueError("Reduction needs outer folds, inner_folds>=2 and positive budgets")
+    if max(budgets) > len(feature_pool):
+        raise ValueError("A reduction budget exceeds the allowed feature pool")
+    predefined = {
+        "full": FEATURES,
+        "without_gradient": ablation_sets()["without_gradient"],
+        "prefix_512_no_gradient": ablation_sets()["prefix_512_no_gradient"],
+    }
+    method_names = [*predefined, *(f"compact_{budget}" for budget in budgets)]
+    oof = train[["sample_key", "content_sha256", "y"]].copy()
+    for name in method_names:
+        oof[name] = np.nan
+    fold_rows, selection_rows = [], []
+
+    for outer_fold, (fit_indices, heldout_indices) in enumerate(folds):
+        fit = train.iloc[fit_indices].copy().reset_index(drop=True)
+        heldout = train.iloc[heldout_indices]
+        inner = make_folds(fit, inner_folds, seed + 1000 + outer_fold)
+        _, _, _, importance_rows = cross_validate(
+            fit, feature_pool, spec, inner, seed + 2000 + outer_fold, repeats=1,
+        )
+        importance = pd.DataFrame(importance_rows)
+        ranking, rejected, means = _uncorrelated_ranking(
+            fit, importance, correlation_threshold, feature_pool,
+        )
+        candidates = dict(predefined)
+        for budget in budgets:
+            candidates[f"compact_{budget}"] = tuple(ranking[:budget])
+        for rank, column in enumerate(ranking, 1):
+            selection_rows.append({
+                "outer_fold": outer_fold, "rank": rank, "feature": column,
+                "mean_inner_permutation_auc_drop": means.get(column), "selected_representative": True,
+            })
+        for row in rejected:
+            selection_rows.append({
+                "outer_fold": outer_fold, "rank": None, "feature": row["feature"],
+                "mean_inner_permutation_auc_drop": means.get(row["feature"]),
+                "selected_representative": False, **row,
+            })
+        for name, columns in candidates.items():
+            score = _fit_predict(fit, heldout, columns, spec, seed + outer_fold)
+            oof.loc[heldout_indices, name] = score
+            fold_rows.append({
+                "outer_fold": outer_fold, "method": name, "target_budget":
+                    int(name.split("_")[-1]) if name.startswith("compact_") else None,
+                **_efficiency_profile(columns), "roc_auc": roc_auc_score(heldout.y, score),
+            })
+
+    if oof[method_names].isna().any().any():
+        raise AssertionError("Nested reduction did not produce every out-of-fold prediction")
+    fold_frame = pd.DataFrame(fold_rows)
+    bootstrap_frame = metric_bootstrap(
+        train.y.astype(int), {name: oof[name].to_numpy() for name in method_names}, seed, bootstrap,
+    ).set_index("method")
+    summary_rows = []
+    full_folds = fold_frame[fold_frame.method == "full"].set_index("outer_fold").roc_auc
+    for name in method_names:
+        rows = fold_frame[fold_frame.method == name]
+        profile = _efficiency_profile(predefined[name]) if name in predefined else {
+            "feature_count": int(rows.feature_count.round().median()),
+            "requires_gradient": bool(rows.requires_gradient.any()),
+            "maximum_prefix": int(rows.maximum_prefix.max()),
+            "columns": "fold-specific; see reduction_selection_folds.csv",
+        }
+        paired = rows.set_index("outer_fold").roc_auc - full_folds
+        boot = bootstrap_frame.loc[name]
+        summary_rows.append({
+            "method": name, "target_budget": int(name.split("_")[-1]) if name.startswith("compact_") else None,
+            **profile, "mean_fold_auc": float(rows.roc_auc.mean()),
+            "std_fold_auc": float(rows.roc_auc.std(ddof=0)),
+            "pooled_oof_auc": float(boot.roc_auc),
+            "pooled_auc_ci_low": float(boot.auc_ci_low), "pooled_auc_ci_high": float(boot.auc_ci_high),
+            "mean_paired_fold_delta_vs_full": float(paired.mean()),
+            "paired_oof_difference_ci_low": float(boot.paired_difference_ci_low),
+            "paired_oof_difference_ci_high": float(boot.paired_difference_ci_high),
+        })
+    summary = pd.DataFrame(summary_rows)
+    eligible = summary[
+        (summary.method != "full")
+        & (summary.mean_paired_fold_delta_vs_full >= -noninferiority_margin)
+    ].sort_values(["feature_count", "mean_fold_auc"], ascending=[True, False])
+    selected_method = str(eligible.iloc[0].method) if len(eligible) else "full"
+
+    # Learn the deployable ranking on all training rows. Its nested-CV score is
+    # the procedure-level estimate above, not a score fitted on this ranking.
+    _, _, _, final_importance_rows = cross_validate(
+        train, feature_pool, spec, folds, seed + 3000, repeats=1,
+    )
+    final_ranking, final_rejected, final_means = _uncorrelated_ranking(
+        train, pd.DataFrame(final_importance_rows), correlation_threshold, feature_pool,
+    )
+    final_sets = {name: list(columns) for name, columns in predefined.items()}
+    for budget in budgets:
+        final_sets[f"compact_{budget}"] = final_ranking[:budget]
+    reduction_models = output / "models" / "reduction"
+    reduction_models.mkdir(parents=True, exist_ok=True)
+    for name, columns in final_sets.items():
+        if name == "full":
+            continue
+        xtrain, train_stats = prepare(train, columns)
+        model = make_model(spec, seed).fit(xtrain, train.y.astype(int))
+        joblib.dump({
+            "model": model, "columns": list(columns), "hyperparameters": spec,
+            "training_normalization": train_stats, "normalization": "transductive_per_batch",
+            "selection_scope": "training only", "requires_gradient": "gnorm" in columns,
+        }, reduction_models / f"{name}.joblib")
+    pd.DataFrame(fold_rows).to_csv(output / "reduction_fold_metrics.csv", index=False)
+    pd.DataFrame(selection_rows).to_csv(output / "reduction_selection_folds.csv", index=False)
+    summary.to_csv(output / "reduction_nested_cv.csv", index=False)
+    write_parquet(output / "reduction_oof_predictions.parquet", oof)
+    write_json(output / "reduction.json", {
+        "selection_scope": "training rows only; validation labels were not used",
+        "outer_folds": len(folds), "inner_folds": inner_folds, "budgets": list(budgets),
+        "excluded_features": list(excluded_features), "allowed_feature_count": len(feature_pool),
+        "correlation_threshold": correlation_threshold, "noninferiority_margin": noninferiority_margin,
+        "selection_rule": "Smallest reduced feature set with mean outer-fold AUC no more than the margin below full",
+        "selected_method": selected_method, "final_feature_sets": final_sets,
+        "final_ranking_mean_permutation_auc_drop": {column: final_means.get(column) for column in final_ranking},
+        "final_correlation_rejections": final_rejected,
+        "interpretation": "Nested CV estimates the selection procedure; the final all-training ranking is deployable, not independently evaluated.",
+    })
+    return summary, final_sets, selected_method
+
+
+def timing_analysis(train, output, folds):
+    """Evaluate total extraction duration separately from the attack features."""
+    required = {"seconds", "context_tokens"}
+    if not required.issubset(train.columns):
+        raise ValueError(f"Timing analysis requires saved columns: {sorted(required)}")
+    if not folds:
+        raise ValueError("Timing analysis requires grouped outer folds")
+    seconds = pd.to_numeric(train.seconds, errors="coerce")
+    tokens = pd.to_numeric(train.context_tokens, errors="coerce")
+    if (~np.isfinite(seconds) | (seconds <= 0) | ~np.isfinite(tokens) | (tokens <= 0)).any():
+        raise ValueError("Timing analysis requires finite positive seconds and context_tokens")
+    log_seconds = np.log(seconds.to_numpy())
+    log_tokens = np.log1p(tokens.to_numpy())
+    oof = train[["sample_key", "content_sha256", "y"]].copy()
+    methods = ("raw_extraction_time", "length_adjusted_extraction_time", "token_length")
+    for name in methods:
+        oof[name] = np.nan
+    fold_rows = []
+    for fold, (fit_indices, heldout_indices) in enumerate(folds):
+        fit_y = train.iloc[fit_indices].y.astype(int).to_numpy()
+        heldout_y = train.iloc[heldout_indices].y.astype(int).to_numpy()
+        xfit = np.column_stack([log_tokens[fit_indices], log_tokens[fit_indices] ** 2])
+        xheldout = np.column_stack([log_tokens[heldout_indices], log_tokens[heldout_indices] ** 2])
+        length_model = LinearRegression().fit(xfit, log_seconds[fit_indices])
+        fit_residual = log_seconds[fit_indices] - length_model.predict(xfit)
+        heldout_residual = log_seconds[heldout_indices] - length_model.predict(xheldout)
+        candidates = {
+            "raw_extraction_time": (log_seconds[fit_indices], log_seconds[heldout_indices]),
+            "length_adjusted_extraction_time": (fit_residual, heldout_residual),
+            "token_length": (log_tokens[fit_indices], log_tokens[heldout_indices]),
+        }
+        for name, (fit_score, heldout_score) in candidates.items():
+            direction = -1 if roc_auc_score(fit_y, fit_score) < 0.5 else 1
+            score = direction * heldout_score
+            oof.loc[heldout_indices, name] = score
+            fold_rows.append({"fold": fold, "method": name, "direction_from_fit": direction,
+                              "roc_auc": roc_auc_score(heldout_y, score)})
+    fold_frame = pd.DataFrame(fold_rows)
+    rows = []
+    for name in methods:
+        selected = fold_frame[fold_frame.method == name]
+        rows.append({"method": name, "mean_fold_auc": selected.roc_auc.mean(),
+                     "std_fold_auc": selected.roc_auc.std(ddof=0),
+                     "pooled_oof_auc": roc_auc_score(train.y, oof[name])})
+    summaries = []
+    for label, name in ((0, "non-member"), (1, "member")):
+        values = seconds[train.y == label]
+        summaries.append({"membership": name, "count": len(values), "mean_seconds": values.mean(),
+                          "median_seconds": values.median(), "p25_seconds": values.quantile(.25),
+                          "p75_seconds": values.quantile(.75)})
+    pd.DataFrame(rows).to_csv(output / "timing_cv.csv", index=False)
+    fold_frame.to_csv(output / "timing_fold_metrics.csv", index=False)
+    pd.DataFrame(summaries).to_csv(output / "timing_class_summary.csv", index=False)
+    write_parquet(output / "timing_oof_predictions.parquet", oof)
+    write_json(output / "timing.json", {
+        "measurement": "Per-file wall-clock seconds for the complete extraction path: tokenization, target-model forward pass, gradient computation and signal statistics.",
+        "not_measured": "Pure target-model inference latency",
+        "length_adjustment": "Fold-fit quadratic regression of log(seconds) on log1p(context_tokens); residual direction selected on the fitting partition.",
+        "predictor_policy": "Diagnostic only; timing is not included in the reference 57-field attack or automatic reduction sets.",
+        "confounders": ["file/token length", "GPU warm-up and thermal state", "cache state", "run order",
+                        "concurrent system load", "checkpoint I/O amortization", "single timing observation per file"],
+    })
+    return pd.DataFrame(rows)
+
+
 def inspect_signals(train, output):
     """Training-only diagnostics; validation labels never drive feature exploration."""
     import matplotlib
@@ -242,7 +486,10 @@ def inspect_signals(train, output):
 
 
 def run_analysis(frame, output, folds=0, seed=42, bootstrap=1000, permutation_repeats=5,
-                 ablations=False, validation_shortlist=("full",), custom_sets=None):
+                 ablations=False, validation_shortlist=("full",), custom_sets=None,
+                 reduction=False, reduction_budgets=(5, 10, 20), inner_folds=3,
+                 correlation_threshold=0.95, noninferiority_margin=0.01,
+                 analyze_timing=False, reduction_exclude=()):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     train, validation = split_for_analysis(frame)
@@ -310,6 +557,22 @@ def run_analysis(frame, output, folds=0, seed=42, bootstrap=1000, permutation_re
         importance = pd.DataFrame(importance)
         importance.to_csv(output / "diagnostics" / "permutation_importance_folds.csv", index=False)
         importance.groupby("feature").auc_drop.agg(["mean", "std", "count"]).sort_values("mean", ascending=False).to_csv(output / "diagnostics" / "permutation_importance.csv")
+    reduction_summary, reduction_sets, reduced_method = None, {}, None
+    if reduction:
+        reduction_summary, reduction_sets, reduced_method = reduction_analysis(
+            train, output, split_indices, boosted_spec, seed, reduction_budgets,
+            inner_folds, correlation_threshold, noninferiority_margin, bootstrap,
+            reduction_exclude,
+        )
+        print("Nested reduction results:", flush=True)
+        print(reduction_summary[["method", "feature_count", "mean_fold_auc", "pooled_oof_auc",
+                                 "mean_paired_fold_delta_vs_full"]].to_string(index=False), flush=True)
+        print(f"Training-only reduction choice: {reduced_method}", flush=True)
+    timing_summary = None
+    if analyze_timing:
+        timing_summary = timing_analysis(train, output, split_indices)
+        print("Training-only timing diagnostics:", flush=True)
+        print(timing_summary.to_string(index=False), flush=True)
     sets = {**ablation_sets(), **(custom_sets or {})}
     if ablations and folds:
         ablation_rows = []
@@ -351,6 +614,10 @@ def run_analysis(frame, output, folds=0, seed=42, bootstrap=1000, permutation_re
         "validation_status_counts": {str(k): int(v) for k, v in validation.status.value_counts().items()},
         "training_masked_rows_excluded": int(((frame.split == "train") & frame.y.isna()).sum()),
         "validation_shortlist": list(validation_shortlist), "ablation_feature_sets": {k: list(v) for k, v in sets.items()},
+        "reduction_enabled": reduction, "reduction_budgets": list(reduction_budgets) if reduction else [],
+        "reduction_excluded_features": list(reduction_exclude) if reduction else [],
+        "reduction_selected_method": reduced_method, "reduction_feature_sets": reduction_sets,
+        "timing_analysis_enabled": analyze_timing,
         "validation_class_counts": {str(int(k)): int(v) for k, v in validation.loc[eligible, "y"].value_counts().items()},
         "bootstrap_conditions": "Fixed fitted models, predictions and original calibration batch; stratified resampling of unique eligible validation files.",
         "metric_policy": "Visible labels, no exact training overlap, one validation row per content hash. Predictions include every row.",
@@ -377,9 +644,38 @@ def main(argv=None):
     parser.add_argument("--ablations", action="store_true", help="Run all training-CV feature/group/prefix ablations")
     parser.add_argument("--ablation-config", type=Path, help="JSON defining additional named include/exclude feature subsets")
     parser.add_argument("--validation-shortlist", default="full", help="Predeclare comma-separated ablation names before inspecting validation")
+    parser.add_argument("--reduce-features", action="store_true",
+                        help="Run nested grouped-CV correlation pruning and fixed feature budgets on training only")
+    parser.add_argument("--feature-budgets", default="5,10,20",
+                        help="Comma-separated compact feature budgets for --reduce-features")
+    parser.add_argument("--inner-folds", type=int, default=3,
+                        help="Inner grouped folds used to rank features inside each outer training partition")
+    parser.add_argument("--correlation-threshold", type=float, default=0.95,
+                        help="Absolute Spearman threshold for retaining one representative")
+    parser.add_argument("--noninferiority-margin", type=float, default=0.01,
+                        help="Maximum mean outer-fold AUC loss used to choose the smallest compact set")
+    parser.add_argument("--reduction-exclude", default="",
+                        help="Comma-separated features prohibited from compact sets, e.g. gnorm")
+    parser.add_argument("--analyze-timing", action="store_true",
+                        help="Evaluate total extraction time separately, including a token-length-adjusted diagnostic")
     args = parser.parse_args(argv)
     if (args.folds != 0 and args.folds < 2) or args.bootstrap < 1 or args.permutation_repeats < 0 or args.threads < 1:
         parser.error("Require folds=0 or folds>=2, bootstrap>=1, permutation-repeats>=0, threads>=1")
+    try:
+        reduction_budgets = tuple(int(value) for value in args.feature_budgets.split(",") if value)
+    except ValueError:
+        parser.error("feature-budgets must be comma-separated integers")
+    if (args.reduce_features or args.analyze_timing) and args.folds < 2:
+        parser.error("--reduce-features and --analyze-timing require --folds >= 2")
+    reduction_exclude = tuple(value for value in args.reduction_exclude.split(",") if value)
+    if len(reduction_exclude) != len(set(reduction_exclude)) or not set(reduction_exclude).issubset(FEATURES):
+        parser.error("reduction-exclude must contain unique names from the 57-field feature contract")
+    allowed_count = len(FEATURES) - len(reduction_exclude)
+    if args.reduce_features and (args.inner_folds < 2 or not reduction_budgets or min(reduction_budgets) < 1
+                                 or max(reduction_budgets) > allowed_count):
+        parser.error("Reduction requires inner-folds>=2 and budgets within the allowed feature pool")
+    if not 0 < args.correlation_threshold <= 1 or args.noninferiority_margin < 0:
+        parser.error("Require 0 < correlation-threshold <= 1 and noninferiority-margin >= 0")
     shortlist = tuple(dict.fromkeys(args.validation_shortlist.split(",")))
     custom_sets = custom_ablation_sets(args.ablation_config)
     available_sets = {**ablation_sets(), **custom_sets}
@@ -416,7 +712,9 @@ def main(argv=None):
     with warnings.catch_warnings(), threadpool_limits(limits=args.threads):
         warnings.filterwarnings("ignore", message="invalid value encountered in cast", category=RuntimeWarning)
         run_analysis(frame, output, args.folds, args.seed, args.bootstrap, args.permutation_repeats,
-                     args.ablations, shortlist, custom_sets)
+                     args.ablations, shortlist, custom_sets, args.reduce_features, reduction_budgets,
+                     args.inner_folds, args.correlation_threshold, args.noninferiority_margin,
+                     args.analyze_timing, reduction_exclude)
 
 
 if __name__ == "__main__":

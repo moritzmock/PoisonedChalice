@@ -1,0 +1,45 @@
+{
+  "design": "held_out_training_calibration_then_frozen_validation_evaluation",
+  "batch_independent_inference": true,
+  "calibration_rows": 2000,
+  "validation_prediction_rows": 1000,
+  "visible_validation_rows": 500,
+  "masked_validation_rows": 500,
+  "selected_logistic_c": 0.1,
+  "logistic_internal_oof_auc": 0.7842019959736153,
+  "logistic_coefficients": [
+    2.1607534411871456,
+    0.9145142788811487,
+    1.2294475072728523
+  ],
+  "logistic_intercept": -2.1362378429872675,
+  "calibration_inputs": {
+    "m1": {
+      "path": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/deployable_judge/results/job_278909/calibration_m1/final_evaluation_predictions.csv",
+      "sha256": "1bdf7de7c67c0a8f81feb93cc5d97d5e726cbe6ead97911f956b09a1216500c0"
+    },
+    "m2": {
+      "path": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/deployable_judge/results/job_278909/calibration_m2/calibration_predictions.csv",
+      "sha256": "edc190abfa6b78c114258b40b31a826c9445e3330b4266b6ff5453b16be27716"
+    },
+    "m3": {
+      "path": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/deployable_judge/results/job_278909/calibration_m3/validation_predictions.csv",
+      "sha256": "6f6c6291e801528017881ee9b912daa278d3d8445a088c0f16fde7cef1627818"
+    }
+  },
+  "validation_inputs": {
+    "m1": {
+      "path": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/results/full_validation_278897/m1_full_train/final_evaluation_predictions.csv",
+      "sha256": "c450f99959270f613c9335858ebd46e4e5d6f0f7a0c058aae2cc08dc80499a1f"
+    },
+    "m2": {
+      "path": "/home/clusterusers/momock/PoisonedChalice/M2_CalibratedMultiSignalAttack/runs/probe52_278898/validation_predictions.csv",
+      "sha256": "dad72dbd4ab5e55c73788672054f8677ecb20f0f17b0d3bf1bd063ed8562e0b0"
+    },
+    "m3": {
+      "path": "/home/clusterusers/momock/PoisonedChalice/M3_LORA/cluster_results/job_278900/validation_predictions.csv",
+      "sha256": "836bcb818aa5eb6f18d0901d06c3a153cffcc1deb2f5c64558de18781b87b35d"
+    }
+  },
+  "warning": "Public validation labels were inspected in earlier experiments; results are exploratory."
+}

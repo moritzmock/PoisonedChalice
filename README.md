@@ -4,6 +4,13 @@ This folder contains a small, notebook-first membership-inference baseline for [
 
 The public dataset has five case-sensitive configurations: `Go`, `Java`, `Python`, `Ruby`, and `Rust`. Each contains `train` and `validation` splits with two columns: `content` and `membership`.
 
+## Documented reference approaches
+
+- [SERSEM: code-weighted activation probes](sersem_weighted_activation_probes/README.md) documents the 2026 paper and replication package, including the implemented LUMIA-style scoring path, saved results, and paper–code differences.
+- [Calibrated multi-signal attack](calibrated_multi_signal_attack/README.md) documents the ICSE 2027 example's 52 signals, five length fields, fitted classifier, calibration, evaluation, and reproduction paths.
+
+The original research packages remain in `lastYear/` and `PoisonedChalice_Submission/`; each method README links to its source artifacts.
+
 ## Setup
 
 Python 3.10–3.12 is recommended.

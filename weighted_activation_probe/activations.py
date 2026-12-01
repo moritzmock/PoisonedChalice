@@ -41,7 +41,7 @@ def pool_activation_features(
         raise ValueError("hidden_states must have shape [batch, sequence, hidden]")
     if attention_mask.shape != hidden_states.shape[:2]:
         raise ValueError("attention_mask must match hidden-state batch and sequence axes")
-    if token_weights.shape != hidden_states.shape[:2]:
+    if token_weights.ndim not in (2, 3) or token_weights.shape[:2] != hidden_states.shape[:2]:
         raise ValueError("token_weights must match hidden-state batch and sequence axes")
 
     # Probe features are small compared with the model activations. Accumulating
@@ -49,14 +49,17 @@ def pool_activation_features(
     hidden_states = hidden_states.float()
     mask = attention_mask.to(device=hidden_states.device, dtype=torch.float32)
     weights = token_weights.to(device=hidden_states.device, dtype=torch.float32)
-    weights = weights * mask
+    if weights.ndim == 2:
+        weights = weights.unsqueeze(-1)
+    weights = weights * mask.unsqueeze(-1)
 
     plain_denominator = mask.sum(dim=1, keepdim=True).clamp_min(1.0)
     plain = (hidden_states * mask.unsqueeze(-1)).sum(dim=1) / plain_denominator
 
-    weighted_denominator = weights.sum(dim=1, keepdim=True).clamp_min(1e-8)
-    weighted = (hidden_states * weights.unsqueeze(-1)).sum(dim=1) / weighted_denominator
-    return torch.cat((plain, weighted), dim=-1)
+    weighted_denominator = weights.sum(dim=1).clamp_min(1e-8)
+    weighted = torch.einsum("bsh,bsc->bch", hidden_states, weights)
+    weighted = weighted / weighted_denominator.unsqueeze(-1)
+    return torch.cat((plain, weighted.flatten(start_dim=1)), dim=-1)
 
 
 class ActivationFeatureExtractor:
@@ -121,6 +124,7 @@ class ActivationFeatureExtractor:
                     return_offsets_mapping=True,
                     truncation=True,
                     max_length=self.max_length,
+                    add_special_tokens=False,
                 )
                 offsets_tensor = encoded.pop("offset_mapping")
                 offsets = [tuple(pair) for pair in offsets_tensor[0].tolist()]
@@ -135,7 +139,8 @@ class ActivationFeatureExtractor:
                 attention_mask = inputs.get(
                     "attention_mask", torch.ones_like(inputs["input_ids"])
                 )
-                syntax_weights = self.weighter.token_weights(text, offsets)
+                token_ids = inputs["input_ids"][0].tolist()
+                syntax_weights = self.weighter.token_weights(text, offsets, token_ids)
                 current["attention_mask"] = attention_mask
                 current["token_weights"] = torch.as_tensor(
                     syntax_weights, dtype=torch.float32, device=device

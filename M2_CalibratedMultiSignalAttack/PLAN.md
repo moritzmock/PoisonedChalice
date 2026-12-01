@@ -25,6 +25,11 @@ in this M2 directory. Preserve the original submission package as a reference.
 7. Supply a Slurm batch job matching the parent examples: `gpu-pre`, `ml-vuln`,
    one A100 80 GB, eight CPUs, 80 GB RAM, existing Python/CUDA modules and venv.
    Keep outputs/cache inside M2 by default; support resume and analysis-only runs.
+8. Reduce the feature set with nested, content-grouped training CV: rank features
+   inside each outer training partition, remove absolute-Spearman redundancies,
+   compare fixed 5/10/20-feature budgets, and choose the smallest set within a
+   predeclared AUC margin. Keep extraction duration outside the reference attack;
+   analyze raw and token-length-adjusted time as a separately labelled diagnostic.
 
 Exact duplicate content is grouped within CV. All files receive predictions, but
 validation metrics exclude train overlap and repeated validation content, with

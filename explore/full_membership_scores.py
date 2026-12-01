@@ -20,6 +20,7 @@ from pathlib import Path
 from explore import local
 
 LANGUAGES = ("Go", "Java", "Python", "Ruby", "Rust")
+CHART_SHEETS = {language: f"{language} score chart" for language in LANGUAGES}
 SPLIT = "train"
 LABELS = {"non-member": 0, "member": 1}
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -194,7 +195,7 @@ def export_language_csv(folder: Path, language: str, connection: sqlite3.Connect
 
 
 def export_workbook(output_dir: Path, configs: dict[str, dict]) -> Path:
-    """Create one Excel workbook with exactly one sheet per language."""
+    """Create language sheets and sorted score charts for every language."""
     from openpyxl import Workbook
     from openpyxl.cell import WriteOnlyCell
 
@@ -225,7 +226,24 @@ def export_workbook(output_dir: Path, configs: dict[str, dict]) -> Path:
     temporary = path.with_suffix(".tmp.xlsx")
     workbook.save(temporary)
     temporary.replace(path)
+    from explore.membership_score_charts import add_charts_to_file
+
+    add_charts_to_file(path)
     return path
+
+
+def sorted_class_scores(rows, language: str) -> dict[str, list[float]]:
+    """Collect finite scores in ascending order within each class."""
+    scores = {"member": [], "non-member": []}
+    for row in rows:
+        score = row["score"]
+        if row["status"] == "ok" and isinstance(score, (int, float)) and math.isfinite(score):
+            if row["membership"] not in scores:
+                raise ValueError(f"Unexpected {language} membership: {row['membership']!r}")
+            scores[row["membership"]].append(float(score))
+    for values in scores.values():
+        values.sort()
+    return scores
 
 
 def load_model(model_id: str, model_revision: str, device, dtype):

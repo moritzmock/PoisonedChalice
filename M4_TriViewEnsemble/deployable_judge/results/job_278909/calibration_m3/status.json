@@ -1,0 +1,8 @@
+{
+  "adapter_path": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/deployable_judge/results/job_278909/calibration_m3/final_adapter",
+  "elapsed_seconds": 888.834231376648,
+  "metrics_path": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/deployable_judge/results/job_278909/calibration_m3/metrics.json",
+  "predictions_path": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/deployable_judge/results/job_278909/calibration_m3/validation_predictions.csv",
+  "stage": "complete",
+  "updated_at_utc": "2026-12-01T08:13:15.125721+00:00"
+}

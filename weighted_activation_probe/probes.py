@@ -15,6 +15,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from .syntax import WeightConfig
+from .ngrams import NgramTokenWeighter
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,8 @@ class WeightedProbeArtifact:
     layer_validation_auc: dict[int, float]
     layer_selection_auc: dict[int, float]
     weight_config: dict[str, float | int]
+    weighting_mode: str = "syntax"
+    token_weighter: NgramTokenWeighter | None = None
 
     def predict_scores(self, features_by_layer: dict[int, np.ndarray]) -> np.ndarray:
         layer_scores = []
@@ -61,6 +64,10 @@ class WeightedProbeArtifact:
         artifact: Any = joblib.load(path)
         if not isinstance(artifact, cls):
             raise TypeError(f"{path} does not contain a WeightedProbeArtifact")
+        if not hasattr(artifact, "weighting_mode"):
+            artifact.weighting_mode = "syntax"
+        if not hasattr(artifact, "token_weighter"):
+            artifact.token_weighter = None
         return artifact
 
 
@@ -136,6 +143,7 @@ def fit_weighted_probes(
     top_k: int = 5,
     seed: int = 42,
     weight_config: WeightConfig | None = None,
+    token_weighter: NgramTokenWeighter | None = None,
     regularization_values: Sequence[float] = (0.01, 0.1, 1.0, 10.0),
 ) -> WeightedProbeArtifact:
     """Tune probes on validation data, then select layers on a third subset."""
@@ -205,6 +213,14 @@ def fit_weighted_probes(
         layer_validation_auc=validation_auc,
         layer_selection_auc=selection_auc,
         weight_config=asdict(weight_config or WeightConfig()),
+        weighting_mode=(
+            "code-ngrams"
+            if token_weighter is not None and token_weighter.config.exclude_provenance
+            else "unrestricted-ngrams"
+            if token_weighter is not None
+            else "syntax"
+        ),
+        token_weighter=token_weighter,
     )
 
 

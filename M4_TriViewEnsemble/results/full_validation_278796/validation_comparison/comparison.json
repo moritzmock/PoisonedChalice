@@ -1,0 +1,56 @@
+{
+  "calibration": "batch_rank",
+  "exploratory": true,
+  "warning": "Post-hoc analysis of previously inspected public validation labels. Batch ranks use the evaluation score distribution without labels; use OOF ECDF mode for a new study.",
+  "alignment": {
+    "source_rows": {
+      "m1": 1000,
+      "m2": 1000,
+      "m2_forward20": 1000,
+      "m3": 1000
+    },
+    "aligned_rows": 1000,
+    "visible_label_rows": 500,
+    "masked_label_rows": 500,
+    "dropped_rows": {
+      "m1": 0,
+      "m2": 0,
+      "m2_forward20": 0,
+      "m3": 0
+    },
+    "join_key": "sample_id"
+  },
+  "bootstrap_samples": 5000,
+  "prediction_rows": 1000,
+  "visible_evaluation_rows": 500,
+  "masked_prediction_rows": 500,
+  "bootstrap_seed": 42,
+  "paired_reference": "m1",
+  "input_files": {
+    "m1": {
+      "path": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/results/full_validation_278796/m1_full_train/final_evaluation_predictions.csv",
+      "sha256": "c450f99959270f613c9335858ebd46e4e5d6f0f7a0c058aae2cc08dc80499a1f"
+    },
+    "m2": {
+      "path": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/cluster_inputs/m2_probe52_validation.csv",
+      "sha256": "dad72dbd4ab5e55c73788672054f8677ecb20f0f17b0d3bf1bd063ed8562e0b0"
+    },
+    "m2_forward20": {
+      "path": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/cluster_inputs/m2_forward20_validation.csv",
+      "sha256": "0d87f733f25bab219d4340da0d9f853a0463e0de320c5f7518581633751b73c2"
+    },
+    "m3": {
+      "path": "/home/clusterusers/momock/PoisonedChalice/M4_TriViewEnsemble/cluster_inputs/m3_lora_validation.csv",
+      "sha256": "7e80a1c5af12009995b4db600393f755862b0e7a5efdd24e4a8278732f5aa5cd"
+    }
+  },
+  "method_contract": {
+    "m1": "M1 equal mean of selected weighted-activation layer probes",
+    "m2": "M2 nonlinear probe over 52 signals",
+    "m2_forward20": "M2 gradient-free forward-20 boosted classifier",
+    "m3": "M3 Qwen2.5-0.5B LoRA membership probability",
+    "pair_*__without_*": "Equal mean of the named two calibrated experts; also leave-one-expert-out",
+    "triple_m1_m2_m3": "Equal mean of M1, M2-52, and M3 calibrated scores",
+    "triple_m1_m2forward20_m3": "Efficiency variant replacing M2-52 with forward-20"
+  }
+}

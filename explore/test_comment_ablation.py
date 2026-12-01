@@ -119,8 +119,13 @@ class CommentAblationTests(unittest.TestCase):
             self.assertEqual(float(comparisons[0]["score_without_all_comments"]),
                              rows[2]["score"])
             self.assertEqual(comparisons[1]["score_without_satd_comments"], "")
-            workbook = load_workbook(output / "scores.xlsx", read_only=True)
-            self.assertEqual(workbook.sheetnames, ["Comparison", "Variants"])
+            workbook = load_workbook(output / "scores.xlsx")
+            self.assertEqual(workbook.sheetnames, [
+                "Comparison", "Variants", "Original distribution",
+                "No SATD distribution", "No comments distribution",
+            ])
+            for name in workbook.sheetnames[2:]:
+                self.assertEqual(len(workbook[name]._images), 1)
             self.assertEqual(len(list(workbook["Comparison"].values)), 3)
             self.assertEqual(len(list(workbook["Variants"].values)), 6)
             workbook.close()

@@ -218,6 +218,101 @@ sbatch --export=ALL,PC_ANALYSIS_ONLY=1,PC_RUN_ABLATIONS=1 \
 This skips all GPU/model work, although that batch file still requests a GPU.
 Use the direct command under a CPU allocation to avoid reserving an idle GPU.
 
+## Nested feature reduction and timing diagnostics
+
+The saved feature rows support a training-only reduction study without loading
+StarCoder2 again:
+
+```bash
+python M2_CalibratedMultiSignalAttack/analyze_python.py \
+  --run-dir M2_CalibratedMultiSignalAttack/runs/python_full \
+  --output-dir M2_CalibratedMultiSignalAttack/runs/python_full/reduction_01 \
+  --folds 5 --reduce-features --analyze-timing
+```
+
+To learn compact forward-only sets, prohibit the gradient feature during every
+inner-fold ranking and final all-training fit:
+
+```bash
+python M2_CalibratedMultiSignalAttack/analyze_python.py \
+  --run-dir M2_CalibratedMultiSignalAttack/runs/python_full \
+  --output-dir M2_CalibratedMultiSignalAttack/runs/python_full/forward_only_01 \
+  --folds 5 --reduce-features --reduction-exclude gnorm
+```
+
+The exclusion applies only to learned compact sets. The full, no-gradient and
+512-token/no-gradient reference rows remain in the same result table. Excluded
+names and the allowed pool size are recorded in `reduction.json`.
+
+For each outer grouped fold, the reducer ranks features using permutation
+importance from inner grouped folds, then retains one representative from each
+absolute-Spearman correlation cluster. It evaluates fixed 5, 10 and 20 feature
+budgets, the full attack, the no-gradient attack, and the 512-token/no-gradient
+attack on outer labels that were not used for ranking. Exact content duplicates
+remain grouped. Change budgets, the correlation cutoff, or the predeclared AUC
+margin with `--feature-budgets`, `--correlation-threshold`, and
+`--noninferiority-margin`.
+
+Outputs include:
+
+| Artifact | Meaning |
+| --- | --- |
+| `reduction_nested_cv.csv` | Outer-fold and pooled OOF performance for the complete selection procedure |
+| `reduction_fold_metrics.csv` | Per-fold AUC and computational profile |
+| `reduction_selection_folds.csv` | Fold-specific ranks and correlation rejections |
+| `reduction_oof_predictions.parquet` | Paired training OOF scores |
+| `reduction.json` | Selection rule, final all-training feature sets and chosen budget |
+| `timing_cv.csv` | Raw, token-length-adjusted and token-length-only training-CV AUC |
+| `timing_class_summary.csv` | Descriptive extraction-time differences by training label |
+| `timing.json` | Measurement definition and timing confounders |
+
+The final feature lists in `reduction.json` are learned from all training rows
+for deployment. Their evidence is the nested-CV estimate of the selection
+procedure; the final lists are not independently evaluated. They are not added
+to the validation shortlist automatically. Validation comparison requires an
+explicit, predeclared follow-up and is exploratory once visible validation has
+already informed development.
+
+The existing `seconds` column is **total per-file extraction wall time**, not pure
+model inference latency. It includes tokenization, the forward pass, gradient
+calculation and all signal statistics. `--analyze-timing` therefore keeps it out
+of the 57-field reference model and reports both raw time and a fold-fit residual
+after quadratic adjustment for `context_tokens`. One observation per file cannot
+separate membership from warm-up, cache state, run order, concurrent load or
+hardware effects; controlled randomized repeated timing is required before
+treating latency as a robust attack signal.
+
+The same analysis can be launched through the batch wrapper with
+`PC_ANALYSIS_ONLY=1`, `PC_ANALYSIS_FOLDS=5`, `PC_RUN_REDUCTION=1`, and
+`PC_ANALYZE_TIMING=1`. Set `PC_REDUCTION_EXCLUDE=gnorm` for the forward-only
+constraint. A CPU allocation is preferable because no model or GPU is used.
+
+### Real forward-only extraction and GPU benchmark
+
+`extract_python.py --profile` supports `full`, `forward_20`, `forward_10`, and
+`forward_512`. Forward profiles run under `torch.inference_mode()`, keep all
+target parameters frozen, skip `autograd.grad`, and compute only their selected
+statistics. Always use a new output directory because profile and feature
+contracts are immutable run identity:
+
+```bash
+python M2_CalibratedMultiSignalAttack/extract_python.py \
+  --profile forward_20 \
+  --output-dir M2_CalibratedMultiSignalAttack/runs/python_forward20
+```
+
+The controlled benchmark uses identical sampled files, per-profile warm-up,
+randomized profile/file order, repeated measurements and CUDA synchronization:
+
+```bash
+cd M2_CalibratedMultiSignalAttack
+sbatch run_profile_benchmark.batch
+```
+
+It saves per-file timings, latency/throughput summaries, peak CUDA memory and
+feature-agreement checks under `runs/python_full/profile_benchmark_<job-id>/`.
+The benchmark reads labels from neither the snapshot nor the model inputs.
+
 ## Evaluation and saved transformations
 
 Five fixed candidates are compared using five-fold stratified **content-grouped**
@@ -263,3 +358,19 @@ interrupted checkpoint recovery, corruption rejection, content-grouped folds,
 masked validation, paired metrics, model replay and an end-to-end saved-feature
 analysis with all ablations. Fixtures are synthetic; they do not substitute for
 a StarCoder2 GPU run. They do not download or evaluate another target model.
+# Full forward-20 comparison
+
+To rerun the selected 20 forward-only signals over the complete pinned Python
+dataset without overwriting the archived full-feature scores:
+
+```bash
+sbatch run_forward20_full.batch
+```
+
+The extraction is resumable in `runs/python_forward20_full`. Each evaluation
+uses a new `comparison_<job-id>` directory and includes copies of both archived
+metrics and archived validation predictions under `references/`. The evaluator
+requires the same dataset/model commits and identical validation sample keys,
+then checks all 20 newly extracted signals against the archived full extraction
+before fitting and reporting paired validation results. Because validation has
+already been inspected, this comparison is explicitly exploratory.

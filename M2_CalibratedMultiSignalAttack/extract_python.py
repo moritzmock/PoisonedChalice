@@ -9,7 +9,7 @@ import os
 import time
 from pathlib import Path
 
-from schema import DATASET_ID, FEATURES, MODEL_ID, PREFIXES, label_value
+from schema import DATASET_ID, FEATURES, MODEL_ID, PREFIXES, extraction_profiles, label_value
 from storage import FeatureStore, ROOT, environment, sha256_file, write_json, write_parquet
 
 
@@ -84,6 +84,8 @@ def main(argv=None):
     parser.add_argument("--cache-dir", type=Path, default=ROOT / "cache")
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument("--dtype", choices=("bfloat16", "float16", "float32"), default="bfloat16")
+    parser.add_argument("--profile", choices=tuple(extraction_profiles()), default="full",
+                        help="Feature/runtime profile; forward profiles never enable gradients")
     parser.add_argument("--checkpoint-every", type=int, default=100)
     parser.add_argument("--max-failures", type=int, default=5)
     parser.add_argument("--snapshot-only", action="store_true", help="Save the complete input dataset/manifest without loading the model")
@@ -123,7 +125,12 @@ def run(args):
         "model_id": MODEL_ID, "model_revision": args.model_revision, "language": "Python",
         "splits": ["train", "validation"], "prefixes": list(PREFIXES), "dtype": args.dtype,
         "device": args.device, "limit_per_split": args.limit, "code_sha256": code,
+        "profile": args.profile,
     }
+    profile = extraction_profiles()[args.profile]
+    requested["profile_features"] = list(profile["features"])
+    requested["profile_maximum_prefix"] = profile["maximum_prefix"]
+    requested["profile_gradient"] = profile["gradient"]
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text())
         if manifest["requested"] != requested:
@@ -185,13 +192,17 @@ def run(args):
         model = AutoModelForCausalLM.from_pretrained(
             MODEL_ID, revision=manifest["model_commit"], torch_dtype=getattr(torch, args.dtype),
         ).to(args.device)
-        params = configure_model(model)
-        manifest["effective_context_cap"] = context_cap(tokenizer, model)
+        params = configure_model(model, profile["gradient"])
+        manifest["effective_context_cap"] = context_cap(tokenizer, model, profile["maximum_prefix"])
         manifest["gradient_parameter_count"] = sum(p.numel() for p in params)
         manifest["gpu"] = torch.cuda.get_device_name(0) if args.device == "cuda" else None
         write_json(manifest_path, manifest)
         def scorer(text):
-            row = featurize(text, tokenizer, model, params, args.device)
+            row = featurize(
+                text, tokenizer, model, params, args.device,
+                selected_features=profile["features"], maximum_prefix=profile["maximum_prefix"],
+                compute_gradient=profile["gradient"],
+            )
             if row["status"] == "oom":
                 torch.cuda.empty_cache()
             return row

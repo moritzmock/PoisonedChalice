@@ -30,6 +30,18 @@ BASELINES = {
     "length": ("ntok_total", None),
 }
 
+# Training-only nested reduction from analysis_278530. These are versioned
+# experiment profiles, not changes to the original 57-field feature contract.
+FORWARD_10 = (
+    "mink5_512", "ntok_total", "zlib_2048", "zscore_512", "mink5_2048",
+    "zlib_512", "top5_2048", "zscore_2048", "lpq50_2048", "lpq50_512",
+)
+FORWARD_20 = FORWARD_10 + (
+    "minkpp10_1024", "minkpp10_2048", "lpq10_512", "ent_1024",
+    "lpq50_1024", "minkpp10_512", "lpq10_1024", "top1_1024",
+    "ent_512", "top1_512",
+)
+
 
 def label_value(value):
     """Keep masked labels out of fitting/metrics; reject unrecognised encodings."""
@@ -55,3 +67,17 @@ def ablation_sets():
         sets[f"prefix_{length}"] = columns + ("gnorm", "nchar", "ntok_total", f"ntok_{length}")
         sets[f"prefix_{length}_no_gradient"] = columns + ("nchar", "ntok_total", f"ntok_{length}")
     return sets
+
+
+def extraction_profiles():
+    """Feature/runtime contracts used by extraction and controlled benchmarks."""
+    return {
+        "full": {"features": FEATURES, "maximum_prefix": 2048, "gradient": True},
+        "forward_20": {"features": FORWARD_20, "maximum_prefix": 2048, "gradient": False},
+        "forward_10": {"features": FORWARD_10, "maximum_prefix": 2048, "gradient": False},
+        "forward_512": {
+            "features": ablation_sets()["prefix_512_no_gradient"],
+            "maximum_prefix": 512,
+            "gradient": False,
+        },
+    }
