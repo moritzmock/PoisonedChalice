@@ -1,0 +1,92 @@
+#!/bin/bash
+# Fit only the missing all-linear LSC calibration expert and enhanced TriMIA judge.
+# Existing NAP/MSP calibration and validation predictions are reused unchanged.
+#SBATCH --job-name=PC-M4-TriMIAPlus
+#SBATCH --output=/data/users/momock/PoisonedChalice/data/logs/PC-M4-TriMIAPlus_%A_%a.out
+#SBATCH --error=/data/users/momock/PoisonedChalice/data/logs/PC-M4-TriMIAPlus_%A_%a.err
+#SBATCH --array=0-4%3
+#SBATCH --partition=gpu-pre
+#SBATCH --account=ml-vuln
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=64G
+#SBATCH --time=0-02:00:00
+#SBATCH --gres=gpu:a100-sxm4-80gb:1
+
+set -euo pipefail
+
+LANGUAGES=(Go Java Python Ruby Rust)
+PC_LANGUAGE="${PC_LANGUAGE:-${LANGUAGES[${SLURM_ARRAY_TASK_ID:-0}]}}"
+PC_SLUG="$(printf '%s' "$PC_LANGUAGE" | tr '[:upper:]' '[:lower:]')"
+PC_PROJECT_ROOT="${PC_PROJECT_ROOT:-/data/users/momock/PoisonedChalice}"
+PC_CODE_ROOT="${PC_CODE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}"
+PC_CLEAN_ROOT="${PC_CLEAN_ROOT:-$PC_PROJECT_ROOT/data/results/m4_all_linear_ablation_clean_20261202}"
+PC_OUTPUT_ROOT="${PC_OUTPUT_ROOT:-$PC_PROJECT_ROOT/data/results/m4_enhanced_trimia_20261202}"
+PC_HF_HOME="${PC_HF_HOME:-$PC_PROJECT_ROOT/data/huggingface}"
+PC_VENV_PATH="${PC_VENV_PATH:-$PC_PROJECT_ROOT/env}"
+PC_CLUSTER_HOME="${PC_CLUSTER_HOME:-/home/clusterusers/momock}"
+
+if [[ "$PC_LANGUAGE" == "Python" ]]; then
+    # The original Python calibration split was not part of the partial
+    # migration to $WORK, so keep reading that immutable input from $HOME.
+    PC_OLD_ROOT="$PC_CLUSTER_HOME/PoisonedChalice/M4_TriViewEnsemble/deployable_judge/results/job_278909"
+    PC_VALIDATION_M1="$PC_CLUSTER_HOME/PoisonedChalice/M4_TriViewEnsemble/results/full_validation_278897/m1_full_train/final_evaluation_predictions.csv"
+    PC_VALIDATION_M2="$PC_CLUSTER_HOME/PoisonedChalice/M2_CalibratedMultiSignalAttack/runs/probe52_278898/validation_predictions.csv"
+else
+    PC_OLD_ROOT="$PC_PROJECT_ROOT/m4_multilang_code_v2/M4_TriViewEnsemble/deployable_judge/results/multilang_279132/$PC_SLUG"
+    PC_VALIDATION_M1="$PC_OLD_ROOT/validation_m1/final_evaluation_predictions.csv"
+    PC_VALIDATION_M2="$PC_OLD_ROOT/validation_m2/validation_predictions.csv"
+fi
+PC_LANGUAGE_OUTPUT="$PC_OUTPUT_ROOT/$PC_SLUG"
+PC_VALIDATION_M3="$PC_LANGUAGE_OUTPUT/validation_m3_all_linear.csv"
+
+for required in \
+    "$PC_OLD_ROOT/calibration_data/train.parquet" \
+    "$PC_OLD_ROOT/calibration_data/validation.parquet" \
+    "$PC_OLD_ROOT/calibration_m1/final_evaluation_predictions.csv" \
+    "$PC_OLD_ROOT/calibration_m2/calibration_predictions.csv" \
+    "$PC_VALIDATION_M1" \
+    "$PC_VALIDATION_M2" \
+    "$PC_CLEAN_ROOT/languages/$PC_LANGUAGE/m3_ablation/validation_predictions.csv" \
+    "$PC_VENV_PATH/bin/activate"; do
+    [[ -f "$required" ]] || { echo "Missing required input: $required" >&2; exit 1; }
+done
+
+mkdir -p "$PC_LANGUAGE_OUTPUT" "$PC_HF_HOME"
+if ! type module >/dev/null 2>&1; then source /opt/share/modules/init/bash; fi
+module purge
+module load python/3.10.8-gcc-12.1.0-linux-ubuntu22.04-zen2
+module load cuda/11.8
+source "$PC_VENV_PATH/bin/activate"
+export HF_HOME="$PC_HF_HOME"
+export HF_DATASETS_CACHE="$PC_HF_HOME/datasets"
+export TOKENIZERS_PARALLELISM=false
+export PYTHONUNBUFFERED=1
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-8}"
+cd "$PC_CODE_ROOT"
+
+if [[ ! -f "$PC_VALIDATION_M3" ]]; then
+    python -u -m M4_TriViewEnsemble.deployable_judge.select_m3_variant \
+        --input "$PC_CLEAN_ROOT/languages/$PC_LANGUAGE/m3_ablation/validation_predictions.csv" \
+        --output "$PC_VALIDATION_M3" \
+        --variant lora_head_tail_1024_all_linear
+fi
+
+srun python -u M3_LORA/membership_lora.py \
+    --input-dir "$PC_OLD_ROOT/calibration_data" --language "$PC_LANGUAGE" \
+    --output-dir "$PC_LANGUAGE_OUTPUT/calibration_m3" \
+    --cache-dir "$PC_HF_HOME" --dtype bfloat16 --seed 2027 \
+    --max-length 1024 --truncation-strategy head-tail \
+    --target-modules q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj
+
+python -u -m M4_TriViewEnsemble.deployable_judge.fit_and_evaluate \
+    --calibration-m1 "$PC_OLD_ROOT/calibration_m1/final_evaluation_predictions.csv" \
+    --calibration-m2 "$PC_OLD_ROOT/calibration_m2/calibration_predictions.csv" \
+    --calibration-m3 "$PC_LANGUAGE_OUTPUT/calibration_m3/validation_predictions.csv" \
+    --validation-m1 "$PC_VALIDATION_M1" \
+    --validation-m2 "$PC_VALIDATION_M2" \
+    --validation-m3 "$PC_VALIDATION_M3" \
+    --output-dir "$PC_LANGUAGE_OUTPUT/evaluation" --bootstrap 5000 --seed 42
+
+echo "Completed enhanced TriMIA: $PC_LANGUAGE_OUTPUT/evaluation"

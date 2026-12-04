@@ -1,0 +1,29 @@
+#!/bin/bash
+#SBATCH --job-name=PC-M4-TriMIAPlus-Agg
+#SBATCH --output=/data/users/momock/PoisonedChalice/data/logs/PC-M4-TriMIAPlus-Agg_%j.out
+#SBATCH --error=/data/users/momock/PoisonedChalice/data/logs/PC-M4-TriMIAPlus-Agg_%j.err
+#SBATCH --partition=gpu-pre
+#SBATCH --account=ml-vuln
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=8G
+#SBATCH --time=00:20:00
+
+set -euo pipefail
+
+PC_PROJECT_ROOT="${PC_PROJECT_ROOT:-/data/users/momock/PoisonedChalice}"
+PC_CODE_ROOT="${PC_CODE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}"
+PC_OUTPUT_ROOT="${PC_OUTPUT_ROOT:-$PC_PROJECT_ROOT/data/results/m4_enhanced_trimia_20261202}"
+PC_VENV_PATH="${PC_VENV_PATH:-$PC_PROJECT_ROOT/env}"
+
+if ! type module >/dev/null 2>&1; then source /opt/share/modules/init/bash; fi
+module purge
+module load python/3.10.8-gcc-12.1.0-linux-ubuntu22.04-zen2
+source "$PC_VENV_PATH/bin/activate"
+cd "$PC_CODE_ROOT"
+
+python -u -m M4_TriViewEnsemble.deployable_judge.aggregate_enhanced_trimia \
+    --input-root "$PC_OUTPUT_ROOT" --output-dir "$PC_OUTPUT_ROOT/aggregate"
+
+echo "Completed enhanced TriMIA aggregation: $PC_OUTPUT_ROOT/aggregate"

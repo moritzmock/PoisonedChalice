@@ -11,6 +11,12 @@ from sklearn.model_selection import StratifiedKFold
 
 
 EXPERTS = ("m1", "m2", "m3")
+LEARNED_SUBSETS = {
+    "learned_m1_m2": (0, 1),
+    "learned_m1_m3": (0, 2),
+    "learned_m2_m3": (1, 2),
+    "learned_logistic": (0, 1, 2),
+}
 
 
 @dataclass
@@ -36,9 +42,22 @@ class FrozenECDF:
 @dataclass
 class DeployableJudge:
     calibrators: dict[str, FrozenECDF]
-    logistic: LogisticRegression
-    selected_c: float
-    internal_oof_auc: float
+    logistics: dict[str, LogisticRegression]
+    selected_cs: dict[str, float]
+    internal_oof_aucs: dict[str, float]
+
+    @property
+    def logistic(self):
+        """Backward-compatible accessor for the three-expert TriMIA model."""
+        return self.logistics["learned_logistic"]
+
+    @property
+    def selected_c(self):
+        return self.selected_cs["learned_logistic"]
+
+    @property
+    def internal_oof_auc(self):
+        return self.internal_oof_aucs["learned_logistic"]
 
     def calibrated_experts(self, m1, m2, m3):
         raw = {"m1": m1, "m2": m2, "m3": m3}
@@ -53,14 +72,38 @@ class DeployableJudge:
     def predict_methods(self, m1, m2, m3):
         scores = self.calibrated_experts(m1, m2, m3)
         matrix = np.column_stack([scores[name] for name in EXPERTS])
-        return {
+        methods = {
             **scores,
             "equal_m1_m2": matrix[:, [0, 1]].mean(axis=1),
             "equal_m1_m3": matrix[:, [0, 2]].mean(axis=1),
             "equal_m2_m3": matrix[:, [1, 2]].mean(axis=1),
             "equal_all": matrix.mean(axis=1),
-            "learned_logistic": self.logistic.predict_proba(matrix)[:, 1],
         }
+        methods.update({
+            name: self.logistics[name].predict_proba(matrix[:, columns])[:, 1]
+            for name, columns in LEARNED_SUBSETS.items()
+        })
+        return methods
+
+
+def _fit_logistic(matrix, labels, columns, *, folds, seed, c_values):
+    subset = matrix[:, columns]
+    best_c, best_auc, best_oof = None, float("-inf"), None
+    for candidate in c_values:
+        oof = np.full(len(labels), np.nan)
+        for fit, test in folds.split(subset, labels):
+            model = LogisticRegression(
+                C=float(candidate), class_weight="balanced", max_iter=2000,
+                random_state=seed,
+            ).fit(subset[fit], labels[fit])
+            oof[test] = model.predict_proba(subset[test])[:, 1]
+        auc = roc_auc_score(labels, oof)
+        if auc > best_auc:
+            best_c, best_auc, best_oof = float(candidate), float(auc), oof
+    model = LogisticRegression(
+        C=best_c, class_weight="balanced", max_iter=2000, random_state=seed,
+    ).fit(subset, labels)
+    return model, best_c, best_auc, best_oof
 
 
 def fit_deployable_judge(frame, *, seed=42, c_values=(0.01, 0.1, 1.0, 10.0)):
@@ -79,19 +122,16 @@ def fit_deployable_judge(frame, *, seed=42, c_values=(0.01, 0.1, 1.0, 10.0)):
         for name in EXPERTS
     ])
     folds = StratifiedKFold(5, shuffle=True, random_state=seed)
-    best_c, best_auc, best_oof = None, float("-inf"), None
-    for candidate in c_values:
-        oof = np.full(len(frame), np.nan)
-        for fit, test in folds.split(matrix, labels):
-            model = LogisticRegression(
-                C=float(candidate), class_weight="balanced", max_iter=2000,
-                random_state=seed,
-            ).fit(matrix[fit], labels[fit])
-            oof[test] = model.predict_proba(matrix[test])[:, 1]
-        auc = roc_auc_score(labels, oof)
-        if auc > best_auc:
-            best_c, best_auc, best_oof = float(candidate), float(auc), oof
-    model = LogisticRegression(
-        C=best_c, class_weight="balanced", max_iter=2000, random_state=seed,
-    ).fit(matrix, labels)
-    return DeployableJudge(calibrators, model, best_c, best_auc), best_oof
+    fitted = {
+        name: _fit_logistic(
+            matrix, labels, columns, folds=folds, seed=seed, c_values=c_values,
+        )
+        for name, columns in LEARNED_SUBSETS.items()
+    }
+    judge = DeployableJudge(
+        calibrators=calibrators,
+        logistics={name: result[0] for name, result in fitted.items()},
+        selected_cs={name: result[1] for name, result in fitted.items()},
+        internal_oof_aucs={name: result[2] for name, result in fitted.items()},
+    )
+    return judge, fitted["learned_logistic"][3]

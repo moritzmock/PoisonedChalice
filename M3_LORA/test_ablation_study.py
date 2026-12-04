@@ -92,6 +92,34 @@ class AblationStudyTests(unittest.TestCase):
         np.testing.assert_array_equal(predictions["m2_loss"], [0.1, 0.2])
         np.testing.assert_array_equal(predictions["m2_full"], [0.7, 0.8])
 
+    def test_m2_baselines_use_training_oof_and_feature_shards_for_calibration_rows(self):
+        validation = [{"sample_key": "train-b"}, {"sample_key": "train-a"}]
+        with tempfile.TemporaryDirectory() as folder:
+            language = Path(folder)
+            analysis = language / "m2_analysis"
+            features = language / "m2_extraction" / "features"
+            analysis.mkdir()
+            features.mkdir(parents=True)
+            pd.DataFrame({
+                "sample_key": ["train-a", "train-b"],
+                "ablation_full": [0.7, 0.8],
+            }).to_parquet(analysis / "training_oof_predictions.parquet")
+            pd.DataFrame({
+                "sample_key": ["train-a", "train-b"],
+                "loss_1024": [2.0, 3.0],
+                "mink20_1024": [-1.0, -2.0],
+                "minkpp20_1024": [0.4, 0.5],
+            }).to_parquet(features / "part-000000.parquet")
+            pd.DataFrame({
+                "sample_key": ["public-validation"], "loss": [0.0],
+                "min_k20": [0.0], "min_kpp20": [0.0], "full": [0.0],
+            }).to_parquet(analysis / "validation_predictions.parquet")
+            predictions = subject.load_m2_baselines(validation, analysis)
+        np.testing.assert_array_equal(predictions["m2_loss"], [-3.0, -2.0])
+        np.testing.assert_array_equal(predictions["m2_min_k20"], [-2.0, -1.0])
+        np.testing.assert_array_equal(predictions["m2_min_kpp20"], [0.5, 0.4])
+        np.testing.assert_array_equal(predictions["m2_full"], [0.8, 0.7])
+
     def test_baseline_cache_rejects_missing_methods(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "cache.npz"
@@ -105,6 +133,7 @@ class AblationStudyTests(unittest.TestCase):
             python="python", script=Path("membership_lora.py"),
             output_dir=Path("results"), input_dir=Path("data"),
             cache_dir=Path("cache"), m2_analysis_dir=Path("m2"),
+            language="Go",
             seed=2027, epochs=3.0, batch_size=8,
             eval_batch_size=16, gradient_accumulation_steps=2,
             dtype="bfloat16",
@@ -112,6 +141,7 @@ class AblationStudyTests(unittest.TestCase):
         command = subject.variant_command(variant, args)
         self.assertIn("m2/training_oof_predictions.parquet", " ".join(command))
         self.assertIn("--aux-train-column gbm_depth3_length", " ".join(command))
+        self.assertIn("--language Go", " ".join(command))
 
     def test_cpu_only_study_writes_six_matched_baseline_results(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -152,6 +182,7 @@ class AblationStudyTests(unittest.TestCase):
             }).to_parquet(m2 / "validation_predictions.parquet")
             args = SimpleNamespace(
                 input_dir=data, dataset_id="unused", dataset_revision="unused",
+                language="Python",
                 cache_dir=root / "cache", m2_analysis_dir=m2, output_dir=output,
                 bootstrap_samples=20, seed=7, epochs=1.0, batch_size=2,
                 eval_batch_size=2, gradient_accumulation_steps=1,

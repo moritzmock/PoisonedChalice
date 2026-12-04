@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Full Python-only StarCoder2-3B extraction with resumable local artifacts."""
+"""Full language-specific StarCoder2-3B extraction with resumable artifacts."""
 
 import argparse
 import fcntl
@@ -13,7 +13,10 @@ from schema import DATASET_ID, FEATURES, MODEL_ID, PREFIXES, extraction_profiles
 from storage import FeatureStore, ROOT, environment, sha256_file, write_json, write_parquet
 
 
-def snapshot_frame(dataset, split):
+LANGUAGES = ("Go", "Java", "Python", "Ruby", "Rust")
+
+
+def snapshot_frame(dataset, split, language="Python"):
     import pandas as pd
 
     records = []
@@ -22,9 +25,9 @@ def snapshot_frame(dataset, split):
         if not isinstance(text, str):
             raise ValueError(f"Non-text content in {split}:{index}")
         records.append({
-            "sample_key": f"Python:{split}:{index:08d}",
+            "sample_key": f"{language}:{split}:{index:08d}",
             "sample_id": str(row.get("sample_id", f"{split}:{index}")),
-            "language": "Python", "split": split, "row": index,
+            "language": language, "split": split, "row": index,
             "content_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
             "membership": None if row.get("membership") is None else str(row["membership"]),
             "y": label_value(row.get("membership")), "content": text,
@@ -79,6 +82,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-id", default=DATASET_ID)
     parser.add_argument("--dataset-revision", default="main")
+    parser.add_argument("--language", choices=LANGUAGES, default="Python")
     parser.add_argument("--model-revision", default="main")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "runs" / "python_full")
     parser.add_argument("--cache-dir", type=Path, default=ROOT / "cache")
@@ -122,7 +126,7 @@ def run(args):
     code = {name: sha256_file(ROOT / name) for name in ("schema.py", "storage.py", "features.py", "extract_python.py")}
     requested = {
         "dataset_id": args.dataset_id, "dataset_revision": args.dataset_revision,
-        "model_id": MODEL_ID, "model_revision": args.model_revision, "language": "Python",
+        "model_id": MODEL_ID, "model_revision": args.model_revision, "language": args.language,
         "splits": ["train", "validation"], "prefixes": list(PREFIXES), "dtype": args.dtype,
         "device": args.device, "limit_per_split": args.limit, "code_sha256": code,
         "profile": args.profile,
@@ -152,11 +156,14 @@ def run(args):
                 raise ValueError(f"Dataset snapshot changed or missing: {path}")
             frame = pd.read_parquet(path)
         else:
-            dataset = load_dataset(args.dataset_id, "Python", split=split, revision=manifest["dataset_commit"])
+            dataset = load_dataset(
+                args.dataset_id, args.language, split=split,
+                revision=manifest["dataset_commit"],
+            )
             available = len(dataset)
             if args.limit is not None:
                 dataset = dataset.select(range(min(args.limit, available)))
-            frame = snapshot_frame(dataset, split)
+            frame = snapshot_frame(dataset, split, args.language)
             write_parquet(path, frame)
             manifest["dataset_files"][split] = {
                 "path": str(path.relative_to(args.output_dir)), "sha256": sha256_file(path),

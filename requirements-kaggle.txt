@@ -3,3 +3,5 @@
 transformers>=4.48,<6
 datasets>=3.0,<5
 tqdm>=4.66,<5
+peft>=0.13,<1
+joblib>=1.4,<2

@@ -574,6 +574,8 @@ def run_analysis(frame, output, folds=0, seed=42, bootstrap=1000, permutation_re
         print("Training-only timing diagnostics:", flush=True)
         print(timing_summary.to_string(index=False), flush=True)
     sets = {**ablation_sets(), **(custom_sets or {})}
+    if "a_score" in FEATURES:
+        sets["full"] = FEATURES
     if ablations and folds:
         ablation_rows = []
         for name, columns in sets.items():
@@ -633,6 +635,7 @@ def run_analysis(frame, output, folds=0, seed=42, bootstrap=1000, permutation_re
 
 
 def main(argv=None):
+    global FEATURES
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-dir", type=Path, default=ROOT / "runs" / "python_full")
     parser.add_argument("--output-dir", type=Path, help="Must be new; defaults to <run>/analysis")
@@ -658,6 +661,10 @@ def main(argv=None):
                         help="Comma-separated features prohibited from compact sets, e.g. gnorm")
     parser.add_argument("--analyze-timing", action="store_true",
                         help="Evaluate total extraction time separately, including a token-length-adjusted diagnostic")
+    parser.add_argument(
+        "--a-score-dir", type=Path,
+        help="Directory containing train_a_scores.parquet and validation_a_scores.parquet",
+    )
     args = parser.parse_args(argv)
     if (args.folds != 0 and args.folds < 2) or args.bootstrap < 1 or args.permutation_repeats < 0 or args.threads < 1:
         parser.error("Require folds=0 or folds>=2, bootstrap>=1, permutation-repeats>=0, threads>=1")
@@ -696,6 +703,20 @@ def main(argv=None):
             raise SystemExit("Extraction is still running")
         store = FeatureStore(run_dir / "features", identity)
         frame = store.read()
+    if args.a_score_dir is not None:
+        score_frames = []
+        for split in ("train", "validation"):
+            path = args.a_score_dir / f"{split}_a_scores.parquet"
+            if not path.is_file():
+                raise FileNotFoundError(f"Missing A-score input: {path}")
+            score_frames.append(pd.read_parquet(path, columns=["sample_key", "a_score"]))
+        scores = pd.concat(score_frames, ignore_index=True)
+        if scores.sample_key.duplicated().any() or not np.isfinite(scores.a_score).all():
+            raise ValueError("A-score inputs require unique keys and finite values")
+        frame = frame.merge(scores, on="sample_key", how="left", validate="one_to_one")
+        if frame.a_score.isna().any():
+            raise ValueError("A-score inputs do not cover every M2 feature row")
+        FEATURES = FEATURES + ("a_score",)
     expected = sum(info["selected_rows"] for info in manifest["dataset_files"].values())
     if len(frame) != expected:
         raise ValueError("Feature rows do not match the extraction manifest")

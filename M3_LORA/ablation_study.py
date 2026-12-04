@@ -1,4 +1,4 @@
-"""Run predeclared baselines and LoRA ablations on the full Python example.
+"""Run predeclared baselines and LoRA ablations on one full language example.
 
 Every method is fixed before validation metrics are computed. Source-only
 baselines and target-model baselines are compared with five resumable LoRA
@@ -76,6 +76,7 @@ def variant_command(variant: LoraVariant, args) -> list[str]:
         "--eval-batch-size", str(args.eval_batch_size),
         "--gradient-accumulation-steps", str(args.gradient_accumulation_steps),
         "--dtype", args.dtype,
+        "--language", args.language,
         "--resume",
     ]
     if args.input_dir is not None:
@@ -208,6 +209,7 @@ def load_m2_baselines(validation, analysis_dir) -> dict[str, np.ndarray]:
     """Load and align the precomputed target-model attacks from M2."""
     import pandas as pd
 
+    analysis_dir = Path(analysis_dir)
     path = analysis_dir / "validation_predictions.parquet"
     columns = ["sample_key", "loss", "min_k20", "min_kpp20", "full"]
     frame = pd.read_parquet(path, columns=columns)
@@ -217,7 +219,43 @@ def load_m2_baselines(validation, analysis_dir) -> dict[str, np.ndarray]:
     keys = [str(row["sample_key"]) for row in validation]
     missing = [key for key in keys if key not in lookup.index]
     if missing:
-        raise ValueError(f"M2 predictions miss {len(missing)} validation rows")
+        # A training-only calibration split contains keys from M2's train set,
+        # not its public-validation prediction table. Use OOF full-probe scores
+        # and the already extracted raw target-model signals for those rows.
+        oof_path = analysis_dir / "training_oof_predictions.parquet"
+        feature_paths = sorted(
+            (analysis_dir.parent / "m2_extraction" / "features").glob("part-*.parquet")
+        )
+        raw_columns = [
+            "sample_key", "loss_1024", "mink20_1024", "minkpp20_1024",
+        ]
+        if not oof_path.is_file() or not feature_paths:
+            raise ValueError(f"M2 predictions miss {len(missing)} validation rows")
+        oof = pd.read_parquet(oof_path, columns=["sample_key", "ablation_full"])
+        raw = pd.concat(
+            [pd.read_parquet(item, columns=raw_columns) for item in feature_paths],
+            ignore_index=True,
+        )
+        if oof.sample_key.duplicated().any() or raw.sample_key.duplicated().any():
+            raise ValueError("Duplicate M2 training sample keys")
+        training = raw.merge(oof, on="sample_key", how="inner", validate="one_to_one")
+        training = training.set_index("sample_key")
+        missing = [key for key in keys if key not in training.index]
+        if missing:
+            raise ValueError(f"M2 predictions miss {len(missing)} calibration rows")
+        selected = training.loc[keys]
+        raw_mapping = {
+            "m2_loss": ("loss_1024", -1.0),
+            "m2_min_k20": ("mink20_1024", 1.0),
+            "m2_min_kpp20": ("minkpp20_1024", 1.0),
+            "m2_full": ("ablation_full", 1.0),
+        }
+        output = {}
+        for name, (column, sign) in raw_mapping.items():
+            values = selected[column].astype(float).replace([np.inf, -np.inf], np.nan)
+            median = float(values.median()) if values.notna().any() else 0.0
+            output[name] = sign * values.fillna(median).to_numpy(dtype=float)
+        return output
     mapping = {
         "m2_loss": "loss",
         "m2_min_k20": "min_k20",
@@ -340,6 +378,7 @@ def run_study(args) -> list[dict]:
         cache_dir=args.cache_dir,
         dataset_id=args.dataset_id,
         dataset_revision=args.dataset_revision,
+        language=args.language,
         limit_train=None,
         limit_validation=None,
     )
@@ -355,6 +394,7 @@ def run_study(args) -> list[dict]:
     config = {
         "created_at_utc": lora.utc_now(),
         "source": source,
+        "language": args.language,
         "data_manifest": manifest,
         "m2_analysis_dir": str(args.m2_analysis_dir.resolve()),
         "m2_prediction_sha256": {
@@ -414,6 +454,7 @@ def run_study(args) -> list[dict]:
             eval_batch_size=args.eval_batch_size,
             gradient_accumulation_steps=args.gradient_accumulation_steps,
             dtype=args.dtype,
+            language=args.language,
         )
         for variant in variant_specs():
             lora.write_status(output_dir, "running_lora", variant=variant.name)
@@ -478,6 +519,10 @@ def parse_args(argv: list[str] | None = None):
     parser.add_argument("--input-dir", type=Path)
     parser.add_argument("--dataset-id", default=lora.DATASET_ID)
     parser.add_argument("--dataset-revision", default=lora.DATASET_REVISION)
+    parser.add_argument(
+        "--language", choices=getattr(lora, "DATASET_CONFIGS", (lora.DATASET_CONFIG,)),
+        default=lora.DATASET_CONFIG,
+    )
     parser.add_argument("--cache-dir", type=Path)
     parser.add_argument(
         "--m2-analysis-dir", type=Path,

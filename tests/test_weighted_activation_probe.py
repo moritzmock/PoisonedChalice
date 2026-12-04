@@ -306,6 +306,48 @@ class ExperimentRevisionTests(unittest.TestCase):
 
         self.assertEqual(args.weighting_mode, "code-ngrams")
 
+    def test_training_accepts_every_public_language_configuration(self):
+        for language in ("Go", "Java", "Python", "Ruby", "Rust"):
+            with patch(
+                "sys.argv", ["train_weighted_activation_probe.py", "--language", language]
+            ):
+                self.assertEqual(parse_args().language, language)
+
+    def test_dataset_loader_uses_requested_language(self):
+        frame = pd.DataFrame(
+            {
+                "sample_id": ["n", "m"],
+                "content": ["package a", "package b"],
+                "membership": ["non-member", "member"],
+            }
+        )
+        with patch("train_weighted_activation_probe.load_dataset") as loader:
+            loader.return_value.to_pandas.return_value = frame
+            load_labeled_split(
+                "dataset/id", "dataset-commit", "train", language="Go"
+            )
+
+        loader.assert_called_once_with(
+            "dataset/id", "Go", split="train", revision="dataset-commit"
+        )
+
+    def test_snapshot_loader_rejects_another_language(self):
+        frame = pd.DataFrame(
+            {
+                "sample_id": ["n", "m"],
+                "content": ["x = 0", "x = 1"],
+                "membership": ["non-member", "member"],
+                "language": ["Python", "Python"],
+            }
+        )
+        with TemporaryDirectory() as directory:
+            frame.to_parquet(Path(directory) / "train.parquet", index=False)
+            with self.assertRaisesRegex(ValueError, "snapshot language mismatch"):
+                load_labeled_split(
+                    "dataset/id", "dataset-commit", "train",
+                    input_dir=Path(directory), language="Go",
+                )
+
     def test_dataset_loader_uses_the_pinned_revision(self):
         frame = pd.DataFrame(
             {

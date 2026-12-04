@@ -48,15 +48,17 @@ cd "$PC_CODE_ROOT"
 # Capture all subsequent job output inside M2 as well as Slurm's initial stdout/stderr.
 exec > >(tee -a "$PC_CODE_ROOT/logs/job_${SLURM_JOB_ID:-manual}.log") 2>&1
 
-if command -v module >/dev/null 2>&1; then
-    module purge
-    module load python/3.10.8-gcc-12.1.0-linux-ubuntu22.04-zen2
-    module load cuda/11.8
-elif [[ "$PC_ANALYSIS_ONLY" != "1" ]]; then
-    echo "Cluster module command unavailable; cannot initialize a GPU extraction environment." >&2
-    exit 1
+if [[ "$PC_ANALYSIS_ONLY" != "1" ]]; then
+    if command -v module >/dev/null 2>&1; then
+        module purge
+        module load python/3.10.8-gcc-12.1.0-linux-ubuntu22.04-zen2
+        module load cuda/11.8
+    else
+        echo "Cluster module command unavailable; cannot initialize a GPU extraction environment." >&2
+        exit 1
+    fi
 else
-    echo "Cluster module command unavailable; using the existing analysis environment directly."
+    echo "Analysis-only mode: using the selected environment without GPU modules."
 fi
 if [[ ! -f "$PC_VENV_PATH/bin/activate" ]]; then
     echo "Missing environment: $PC_VENV_PATH/bin/activate" >&2

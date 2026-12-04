@@ -1,4 +1,4 @@
-"""Train a LoRA membership classifier on the full public Python example.
+"""Train a LoRA membership classifier on one public language configuration.
 
 The training split contains visible membership labels. Predictions are written
 for every validation row, while metrics use only validation rows whose labels
@@ -35,6 +35,7 @@ from sklearn.metrics import (
 DATASET_ID = "Poisoned-Chalice/ICSE-2027-public"
 DATASET_REVISION = "65da2b20d2460959d387bb4b54763f4cf0b6c022"
 DATASET_CONFIG = "Python"
+DATASET_CONFIGS = ("Go", "Java", "Python", "Ruby", "Rust")
 BASE_MODEL = "Qwen/Qwen2.5-0.5B-Instruct"  # Detector, not target model A.
 MODEL_REVISION = "2b01de6d1108f9b2b5e46a726aa678a359b6c03b"
 LABELS = {"non-member": 0, "member": 1}
@@ -127,11 +128,15 @@ def content_hash(row: dict[str, Any]) -> str:
     return computed
 
 
-def row_identifier(row: dict[str, Any], split: str, index: int) -> dict[str, Any]:
+def row_identifier(
+    row: dict[str, Any], split: str, index: int,
+    language: str = DATASET_CONFIG,
+) -> dict[str, Any]:
     digest = content_hash(row)
+    language = str(row.get("language") or language)
     return {
-        "sample_key": str(row.get("sample_key") or f"Python:{split}:{index:08d}"),
-        "sample_id": str(row.get("sample_id") or f"python-{digest}"),
+        "sample_key": str(row.get("sample_key") or f"{language}:{split}:{index:08d}"),
+        "sample_id": str(row.get("sample_id") or f"{language.lower()}-{digest}"),
         "source_row": int(row.get("row", index)),
         "content_sha256": digest,
     }
@@ -184,6 +189,8 @@ def validate_splits(train, validation) -> dict[str, Any]:
 def load_splits(args):
     from datasets import load_dataset
 
+    language = getattr(args, "language", DATASET_CONFIG)
+
     if args.input_dir is not None:
         files = {
             split: str(args.input_dir / f"{split}.parquet")
@@ -193,19 +200,30 @@ def load_splits(args):
         if missing:
             raise FileNotFoundError(f"Missing input snapshot(s): {missing}")
         dataset = load_dataset("parquet", data_files=files, cache_dir=args.cache_dir)
-        source = {"kind": "parquet", "input_dir": str(args.input_dir.resolve())}
+        source = {
+            "kind": "parquet", "input_dir": str(args.input_dir.resolve()),
+            "configuration": language,
+        }
     else:
         dataset = load_dataset(
-            args.dataset_id, DATASET_CONFIG, revision=args.dataset_revision,
+            args.dataset_id, language, revision=args.dataset_revision,
             cache_dir=args.cache_dir,
         )
         source = {
             "kind": "huggingface", "dataset_id": args.dataset_id,
-            "configuration": DATASET_CONFIG, "revision": args.dataset_revision,
+            "configuration": language, "revision": args.dataset_revision,
         }
     if "train" not in dataset or "validation" not in dataset:
         raise ValueError("Dataset must expose train and validation splits")
     train, validation = dataset["train"], dataset["validation"]
+    for split_name, split_data in (("train", train), ("validation", validation)):
+        if "language" in split_data.column_names:
+            observed = {str(value) for value in split_data["language"]}
+            if observed != {language}:
+                raise ValueError(
+                    f"{split_name} language values {sorted(observed)} do not match "
+                    f"--language {language}"
+                )
     if args.limit_train is not None:
         train = train.select(range(min(args.limit_train, len(train))))
     if args.limit_validation is not None:
@@ -231,19 +249,27 @@ def aligned_auxiliary_scores(dataset, path: Path, column: str) -> list[float]:
     return scores
 
 
-def input_prefix(auxiliary_score: float | None = None) -> str:
+def input_prefix(
+    auxiliary_score: float | None = None,
+    language: str = DATASET_CONFIG,
+    auxiliary_score_name: str = "M2 target-model attack score",
+) -> str:
     prefix = (
-        "Classify whether the following Python source was a member of the target "
+        f"Classify whether the following {language} source was a member of the target "
         "bigcode/starcoder2-3b training corpus. Class 0 is non-member and class "
         "1 is member.\n"
     )
     if auxiliary_score is not None:
-        prefix += f"M2 target-model attack score: {auxiliary_score:.6f}\n"
-    return prefix + "\nPython source:\n"
+        prefix += f"{auxiliary_score_name}: {auxiliary_score:.6f}\n"
+    return prefix + f"\n{language} source:\n"
 
 
-def make_input(content: str, auxiliary_score: float | None = None) -> str:
-    return input_prefix(auxiliary_score) + content
+def make_input(
+    content: str, auxiliary_score: float | None = None,
+    language: str = DATASET_CONFIG,
+    auxiliary_score_name: str = "M2 target-model attack score",
+) -> str:
+    return input_prefix(auxiliary_score, language, auxiliary_score_name) + content
 
 
 def truncate_token_ids(
@@ -275,14 +301,16 @@ def encode_input(
 
 
 def tokenize_splits(
-    train, validation, tokenizer, max_length: int, truncation_strategy: str
+    train, validation, tokenizer, max_length: int, truncation_strategy: str,
+    language: str = DATASET_CONFIG,
+    auxiliary_score_name: str = "M2 target-model attack score",
 ):
     train_columns = train.column_names
     validation_columns = validation.column_names
 
     def tokenize_batch(batch):
         scores = batch.get("auxiliary_score", [None] * len(batch["content"]))
-        prefixes = [input_prefix(score) for score in scores]
+        prefixes = [input_prefix(score, language, auxiliary_score_name) for score in scores]
         prefix_ids = tokenizer(prefixes, add_special_tokens=False)["input_ids"]
         code_ids = tokenizer(batch["content"], add_special_tokens=False)["input_ids"]
         input_ids = [
@@ -343,7 +371,10 @@ def measurements(labels: Iterable[int], p_member: Iterable[float]) -> dict[str, 
     }
 
 
-def write_predictions(path: Path, validation, probabilities: np.ndarray) -> None:
+def write_predictions(
+    path: Path, validation, probabilities: np.ndarray,
+    language: str = DATASET_CONFIG,
+) -> None:
     if len(validation) != len(probabilities):
         raise ValueError("Prediction count does not match validation rows")
     temporary = path.with_name(f".{path.name}.tmp")
@@ -353,7 +384,7 @@ def write_predictions(path: Path, validation, probabilities: np.ndarray) -> None
         for index, (row, probability) in enumerate(zip(validation, probabilities)):
             membership = normalize_membership(row.get("membership"))
             writer.writerow({
-                **row_identifier(row, "validation", index),
+                **row_identifier(row, "validation", index, language),
                 "membership": membership or "masked",
                 "label_visible": "" if membership is None else LABELS[membership],
                 "p_non_member": float(probability[0]),
@@ -406,7 +437,8 @@ def train_and_predict(args, train, validation, output_dir: Path) -> np.ndarray:
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenized_train, tokenized_validation = tokenize_splits(
-        train, validation, tokenizer, args.max_length, args.truncation_strategy
+        train, validation, tokenizer, args.max_length, args.truncation_strategy,
+        args.language, args.auxiliary_score_name,
     )
 
     dtype_argument = (
@@ -526,6 +558,7 @@ def parse_args(argv: list[str] | None = None):
     )
     source.add_argument("--dataset-id", default=DATASET_ID)
     parser.add_argument("--dataset-revision", default=DATASET_REVISION)
+    parser.add_argument("--language", choices=DATASET_CONFIGS, default=DATASET_CONFIG)
     parser.add_argument("--cache-dir", type=Path)
     parser.add_argument(
         "--output-dir", type=Path, default=script_dir / "membership_results"
@@ -544,6 +577,10 @@ def parse_args(argv: list[str] | None = None):
     parser.add_argument("--aux-validation-predictions", type=Path)
     parser.add_argument("--aux-train-column", default="gbm_depth3_length")
     parser.add_argument("--aux-validation-column", default="full")
+    parser.add_argument(
+        "--auxiliary-score-name", default="M2 target-model attack score",
+        help="Label written before the auxiliary scalar in the detector prompt",
+    )
     parser.add_argument("--epochs", type=float, default=3.0)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--eval-batch-size", type=int, default=16)
@@ -620,7 +657,8 @@ def run(args) -> dict[str, Any]:
 
     probabilities = train_and_predict(args, train, validation, output_dir)
     write_predictions(
-        output_dir / "validation_predictions.csv", validation, probabilities
+        output_dir / "validation_predictions.csv", validation, probabilities,
+        args.language,
     )
     visible_indexes = [
         index for index, row in enumerate(validation)

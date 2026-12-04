@@ -1,0 +1,77 @@
+#!/bin/bash
+# Refit Panel A pairwise fusion heads from the original LSC predictions.
+# This job performs no model inference and requires no GPU.
+#SBATCH --job-name=PC-M4-PanelA
+#SBATCH --output=/data/users/momock/PoisonedChalice/data/logs/PC-M4-PanelA_%A_%a.out
+#SBATCH --error=/data/users/momock/PoisonedChalice/data/logs/PC-M4-PanelA_%A_%a.err
+#SBATCH --array=0-4
+#SBATCH --partition=gpu-pre
+#SBATCH --account=ml-vuln
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=16G
+#SBATCH --time=00:30:00
+
+set -euo pipefail
+
+LANGUAGES=(Go Java Python Ruby Rust)
+PC_LANGUAGE="${PC_LANGUAGE:-${LANGUAGES[${SLURM_ARRAY_TASK_ID:-0}]}}"
+PC_SLUG="$(printf '%s' "$PC_LANGUAGE" | tr '[:upper:]' '[:lower:]')"
+PC_PROJECT_ROOT="${PC_PROJECT_ROOT:-/data/users/momock/PoisonedChalice}"
+PC_CODE_ROOT="${PC_CODE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}"
+PC_OUTPUT_ROOT="${PC_OUTPUT_ROOT:-$PC_PROJECT_ROOT/data/results/m4_original_pairwise_fusion_20261204}"
+PC_VENV_PATH="${PC_VENV_PATH:-$PC_PROJECT_ROOT/env}"
+PC_CLUSTER_HOME="${PC_CLUSTER_HOME:-/home/clusterusers/momock}"
+
+if [[ "$PC_LANGUAGE" == "Python" ]]; then
+    PC_OLD_ROOT="$PC_CLUSTER_HOME/PoisonedChalice/M4_TriViewEnsemble/deployable_judge/results/job_278909"
+    PC_VALIDATION_M1="$PC_CLUSTER_HOME/PoisonedChalice/M4_TriViewEnsemble/results/full_validation_278897/m1_full_train/final_evaluation_predictions.csv"
+    PC_VALIDATION_M2="$PC_CLUSTER_HOME/PoisonedChalice/M2_CalibratedMultiSignalAttack/runs/probe52_278898/validation_predictions.csv"
+    PC_VALIDATION_M3="$PC_CLUSTER_HOME/PoisonedChalice/M3_LORA/cluster_results/job_278900/validation_predictions.csv"
+else
+    PC_OLD_ROOT="$PC_PROJECT_ROOT/m4_multilang_code_v2/M4_TriViewEnsemble/deployable_judge/results/multilang_279132/$PC_SLUG"
+    PC_VALIDATION_M1="$PC_OLD_ROOT/validation_m1/final_evaluation_predictions.csv"
+    PC_VALIDATION_M2="$PC_OLD_ROOT/validation_m2/validation_predictions.csv"
+    PC_VALIDATION_M3="$PC_OLD_ROOT/validation_m3/validation_predictions.csv"
+fi
+
+PC_CALIBRATION_M1="$PC_OLD_ROOT/calibration_m1/final_evaluation_predictions.csv"
+PC_CALIBRATION_M2="$PC_OLD_ROOT/calibration_m2/calibration_predictions.csv"
+PC_CALIBRATION_M3="$PC_OLD_ROOT/calibration_m3/validation_predictions.csv"
+PC_EVALUATION_OUTPUT="$PC_OUTPUT_ROOT/$PC_SLUG/evaluation"
+
+for required in \
+    "$PC_CALIBRATION_M1" \
+    "$PC_CALIBRATION_M2" \
+    "$PC_CALIBRATION_M3" \
+    "$PC_VALIDATION_M1" \
+    "$PC_VALIDATION_M2" \
+    "$PC_VALIDATION_M3" \
+    "$PC_VENV_PATH/bin/activate"; do
+    [[ -f "$required" ]] || { echo "Missing required input: $required" >&2; exit 1; }
+done
+
+if [[ -e "$PC_EVALUATION_OUTPUT" ]]; then
+    echo "Refusing to overwrite existing output: $PC_EVALUATION_OUTPUT" >&2
+    exit 1
+fi
+
+if ! type module >/dev/null 2>&1; then source /opt/share/modules/init/bash; fi
+module purge
+module load python/3.10.8-gcc-12.1.0-linux-ubuntu22.04-zen2
+source "$PC_VENV_PATH/bin/activate"
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
+export PYTHONUNBUFFERED=1
+cd "$PC_CODE_ROOT"
+
+python -u -m M4_TriViewEnsemble.deployable_judge.fit_and_evaluate \
+    --calibration-m1 "$PC_CALIBRATION_M1" \
+    --calibration-m2 "$PC_CALIBRATION_M2" \
+    --calibration-m3 "$PC_CALIBRATION_M3" \
+    --validation-m1 "$PC_VALIDATION_M1" \
+    --validation-m2 "$PC_VALIDATION_M2" \
+    --validation-m3 "$PC_VALIDATION_M3" \
+    --output-dir "$PC_EVALUATION_OUTPUT" --bootstrap 5000 --seed 42
+
+echo "Completed Panel A learned fusion: $PC_LANGUAGE -> $PC_EVALUATION_OUTPUT"

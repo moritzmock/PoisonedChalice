@@ -116,6 +116,28 @@ class MembershipLoraTests(unittest.TestCase):
         self.assertIn("target-model attack score: 0.125000", text)
         self.assertNotIn("out-of-fold", text)
 
+    def test_auxiliary_score_label_can_identify_a_negative_loss(self):
+        text = subject.make_input(
+            "print('hello')", auxiliary_score=-1.25,
+            auxiliary_score_name="A (bigcode/starcoder2-3b) negative-loss score",
+        )
+        self.assertIn(
+            "A (bigcode/starcoder2-3b) negative-loss score: -1.250000", text
+        )
+
+    def test_detector_prompt_uses_requested_source_language(self):
+        text = subject.make_input("package main", language="Go")
+        self.assertIn("following Go source", text)
+        self.assertIn("Go source:", text)
+        self.assertNotIn("Python source", text)
+
+    def test_synthesized_identifiers_use_requested_language(self):
+        identifier = subject.row_identifier(
+            {"content": "package main"}, "validation", 3, language="Go"
+        )
+        self.assertEqual(identifier["sample_key"], "Go:validation:00000003")
+        self.assertTrue(identifier["sample_id"].startswith("go-"))
+
     def test_auxiliary_scores_are_aligned_by_sample_key_not_file_order(self):
         dataset = Rows([
             {"sample_key": "a", "content": "a", "membership": "member"},

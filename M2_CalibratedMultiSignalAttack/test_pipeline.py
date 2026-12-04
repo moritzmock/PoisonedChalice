@@ -216,6 +216,14 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 FeatureStore(directory, {"revision": "fixed"})
 
+    def test_snapshot_uses_requested_language_in_keys_and_metadata(self):
+        frame = snapshot_frame(
+            [{"content": "package main", "membership": "member"}],
+            "train", "Go",
+        )
+        self.assertEqual(frame.loc[0, "sample_key"], "Go:train:00000000")
+        self.assertEqual(frame.loc[0, "language"], "Go")
+
     def test_masking_duplicate_policy_and_group_folds(self):
         frame = synthetic_frame()
         duplicate = frame.iloc[0].copy()

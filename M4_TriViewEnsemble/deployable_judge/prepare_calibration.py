@@ -40,8 +40,8 @@ def main(argv=None):
     missing = required - set(frame.columns)
     if missing:
         raise ValueError(f"Source train snapshot misses columns: {sorted(missing)}")
-    if len(frame) != 10_000 or frame.sample_id.duplicated().any():
-        raise ValueError("Expected 10,000 unique training sample IDs")
+    if len(frame) < args.folds * 2 or frame.sample_id.duplicated().any():
+        raise ValueError("Expected unique training sample IDs and enough rows for the folds")
     if frame.content_sha256.duplicated().any() or frame.y.isna().any():
         raise ValueError("Training calibration source must be unique and fully labelled")
     splitter = StratifiedGroupKFold(args.folds, shuffle=True, random_state=args.seed)

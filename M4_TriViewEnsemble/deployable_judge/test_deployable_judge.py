@@ -7,9 +7,26 @@ import pandas as pd
 
 from M4_TriViewEnsemble.deployable_judge.judge import fit_deployable_judge
 from M4_TriViewEnsemble.deployable_judge.fit_and_evaluate import main as evaluate_main
+from M4_TriViewEnsemble.deployable_judge.select_m3_variant import export_variant
 
 
 class DeployableJudgeTests(unittest.TestCase):
+    def test_exports_selected_m3_variant_with_masked_labels(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "m3.csv"
+            destination = root / "selected.csv"
+            pd.DataFrame({
+                "sample_id": ["a", "b", "c"],
+                "membership": ["member", "non-member", "masked"],
+                "all_linear": [0.9, 0.2, 0.5],
+            }).to_csv(source, index=False)
+            output = export_variant(source, destination, "all_linear")
+        self.assertEqual(output.sample_id.tolist(), ["a", "b", "c"])
+        self.assertEqual(output.label_visible.iloc[:2].tolist(), [1.0, 0.0])
+        self.assertTrue(np.isnan(output.label_visible.iloc[2]))
+        self.assertEqual(output.p_member.tolist(), [0.9, 0.2, 0.5])
+
     def calibration_frame(self):
         rng = np.random.default_rng(42)
         labels = np.tile([0, 1], 50)
@@ -25,7 +42,7 @@ class DeployableJudgeTests(unittest.TestCase):
         single = judge.predict_methods([0.4], [0.6], [0.5])
         batch = judge.predict_methods([0.4, 100], [0.6, -100], [0.5, 50])
         for method in single:
-            self.assertEqual(single[method][0], batch[method][0])
+            self.assertAlmostEqual(single[method][0], batch[method][0], places=14)
 
     def test_fitting_returns_complete_methods_and_oof_selection_score(self):
         frame = self.calibration_frame()
@@ -33,10 +50,30 @@ class DeployableJudgeTests(unittest.TestCase):
         methods = judge.predict_methods(frame.m1, frame.m2, frame.m3)
         self.assertEqual(set(methods), {
             "m1", "m2", "m3", "equal_m1_m2", "equal_m1_m3",
-            "equal_m2_m3", "equal_all", "learned_logistic",
+            "equal_m2_m3", "equal_all", "learned_m1_m2",
+            "learned_m1_m3", "learned_m2_m3", "learned_logistic",
         })
         self.assertEqual(len(oof), len(frame))
         self.assertTrue(0 <= judge.internal_oof_auc <= 1)
+        self.assertEqual(set(judge.logistics), {
+            "learned_m1_m2", "learned_m1_m3", "learned_m2_m3",
+            "learned_logistic",
+        })
+        self.assertTrue(all(
+            0 <= auc <= 1 for auc in judge.internal_oof_aucs.values()
+        ))
+
+    def test_pairwise_judge_ignores_expert_outside_its_pair(self):
+        judge, _ = fit_deployable_judge(self.calibration_frame())
+        baseline = judge.predict_methods([0.4], [0.6], [0.5])
+        changed_m3 = judge.predict_methods([0.4], [0.6], [100.0])
+        changed_m2 = judge.predict_methods([0.4], [-100.0], [0.5])
+        self.assertEqual(
+            baseline["learned_m1_m2"][0], changed_m3["learned_m1_m2"][0]
+        )
+        self.assertEqual(
+            baseline["learned_m1_m3"][0], changed_m2["learned_m1_m3"][0]
+        )
 
     def test_end_to_end_preserves_masked_validation_predictions(self):
         rng = np.random.default_rng(7)
@@ -83,7 +120,7 @@ class DeployableJudgeTests(unittest.TestCase):
             metrics = pd.read_csv(output / "validation_metrics.csv")
         self.assertEqual(len(predictions), 20)
         self.assertEqual(int(predictions.label.isna().sum()), 4)
-        self.assertEqual(len(metrics), 8)
+        self.assertEqual(len(metrics), 11)
 
 
 if __name__ == "__main__":

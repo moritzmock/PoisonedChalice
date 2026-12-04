@@ -59,7 +59,7 @@ def main(argv=None):
     )
     base = train[train.role == "base_train"].reset_index(drop=True)
     calibration = train[train.role == "calibration"].reset_index(drop=True)
-    if len(base) + len(calibration) != 10_000 or not len(calibration):
+    if len(base) + len(calibration) != len(assignments) or not len(calibration):
         raise ValueError("Assignments do not cover the complete training feature table")
     fit_indices, tune_indices = make_internal_split(base, args.seed)
     best_epoch, tuning_auc, history = tune_epochs(

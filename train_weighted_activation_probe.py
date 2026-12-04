@@ -1,4 +1,4 @@
-"""Train and evaluate Python data-weighted activation membership probes.
+"""Train and evaluate data-weighted activation membership probes for source code.
 
 This command intentionally keeps the public validation split out of probe fitting
 and layer selection. It downloads the configured model and dataset when they are
@@ -30,21 +30,24 @@ from weighted_activation_probe import (
     make_content_disjoint_split,
     transformer_layers,
 )
+from M5_NegativeLossInput.negative_loss_input import augment_m1_features
 
 
 LABELS = {"non-member": 0, "member": 1}
 DEFAULT_DATASET_REVISION = "65da2b20d2460959d387bb4b54763f4cf0b6c022"
 DEFAULT_MODEL_REVISION = "733247c55e3f73af49ce8e9c7949bf14af205928"
+LANGUAGES = ("Go", "Java", "Python", "Ruby", "Rust")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Train Python data-weighted activation membership probes."
+        description="Train language-specific data-weighted activation membership probes."
     )
     parser.add_argument(
         "--dataset-id", default="Poisoned-Chalice/ICSE-2027-public"
     )
     parser.add_argument("--dataset-revision", default=DEFAULT_DATASET_REVISION)
+    parser.add_argument("--language", choices=LANGUAGES, default="Python")
     parser.add_argument("--model-id", default="bigcode/starcoder2-3b")
     parser.add_argument("--model-revision", default=DEFAULT_MODEL_REVISION)
     parser.add_argument("--train-split", default="train")
@@ -102,6 +105,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output-dir", type=Path, default=Path("artifacts/weighted_activation_probe")
     )
+    parser.add_argument(
+        "--include-a-score", action="store_true",
+        help="Append the input parquet's explicit a_score to every layer feature vector",
+    )
     return parser.parse_args()
 
 
@@ -133,11 +140,11 @@ def resolve_dtype(requested: str, device: torch.device) -> torch.dtype:
 
 def load_labeled_split(
     dataset_id: str, dataset_revision: str, split: str, *, include_masked: bool = False,
-    input_dir: Path | None = None,
+    input_dir: Path | None = None, language: str = "Python",
 ) -> pd.DataFrame:
     if input_dir is None:
         dataset = load_dataset(
-            dataset_id, "Python", split=split, revision=dataset_revision
+            dataset_id, language, split=split, revision=dataset_revision
         )
         frame = dataset.to_pandas()
     else:
@@ -145,6 +152,13 @@ def load_labeled_split(
         if not path.is_file():
             raise FileNotFoundError(f"Missing split snapshot: {path}")
         frame = pd.read_parquet(path)
+        if "language" in frame:
+            snapshot_languages = set(frame["language"].dropna().astype(str))
+            if snapshot_languages != {language}:
+                raise ValueError(
+                    f"{split} snapshot language mismatch: expected {language}, "
+                    f"found {sorted(snapshot_languages)}"
+                )
     frame["label"] = frame["membership"].map(LABELS)
     if include_masked:
         frame["label"] = frame["label"].astype("Int64")
@@ -261,14 +275,16 @@ def main() -> None:
     dtype = resolve_dtype(args.dtype, device)
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    print("Loading Python train and final-evaluation splits...")
+    if args.weighting_mode == "syntax" and args.language != "Python":
+        raise ValueError("syntax weighting is only implemented for Python")
+    print(f"Loading {args.language} train and final-evaluation splits...")
     train_frame = load_labeled_split(
         args.dataset_id, args.dataset_revision, args.train_split,
-        input_dir=args.input_dir,
+        input_dir=args.input_dir, language=args.language,
     )
     final_evaluation_frame = load_labeled_split(
         args.dataset_id, args.dataset_revision, args.final_evaluation_split,
-        include_masked=True, input_dir=args.input_dir,
+        include_masked=True, input_dir=args.input_dir, language=args.language,
     )
     final_evaluation_contents = set(final_evaluation_frame["content"])
     overlap_count = int(train_frame["content"].isin(final_evaluation_contents).sum())
@@ -280,6 +296,14 @@ def main() -> None:
         final_evaluation_frame, args.eval_per_class, args.seed + 10_000,
         args.eval_all_visible, args.eval_all_rows,
     )
+    if args.include_a_score:
+        for split_name, frame in (
+            ("train", train_frame), ("final evaluation", final_evaluation_frame)
+        ):
+            if "a_score" not in frame or not np.isfinite(
+                pd.to_numeric(frame["a_score"], errors="coerce").to_numpy(dtype=float)
+            ).all():
+                raise ValueError(f"{split_name} requires a finite a_score column")
     print(
         f"Using {len(train_frame)} training and "
         f"{len(final_evaluation_frame)} final-evaluation files; "
@@ -334,6 +358,8 @@ def main() -> None:
     train_features = extractor.extract(
         tqdm(train_frame["content"].tolist(), desc="Training activations")
     )
+    if args.include_a_score:
+        train_features = augment_m1_features(train_features, train_frame["a_score"])
     artifact = fit_weighted_probes(
         train_features,
         train_frame["label"].to_numpy(),
@@ -366,6 +392,10 @@ def main() -> None:
             desc="Final evaluation activations",
         )
     )
+    if args.include_a_score:
+        final_evaluation_features = augment_m1_features(
+            final_evaluation_features, final_evaluation_frame["a_score"]
+        )
     final_evaluation_frame["score"] = artifact.predict_scores(
         final_evaluation_features
     )
@@ -380,7 +410,10 @@ def main() -> None:
         )
     )
     predictions_path = args.output_dir / "final_evaluation_predictions.csv"
-    final_evaluation_frame[["sample_id", "membership", "score", "score_equal_mean"]].to_csv(
+    prediction_columns = ["sample_id", "membership", "score", "score_equal_mean"]
+    if args.include_a_score:
+        prediction_columns.append("a_score")
+    final_evaluation_frame[prediction_columns].to_csv(
         predictions_path, index=False
     )
 
@@ -388,13 +421,14 @@ def main() -> None:
         "dataset_id": args.dataset_id,
         "dataset_revision": args.dataset_revision,
         "input_dir": str(args.input_dir.resolve()) if args.input_dir else None,
-        "language": "Python",
+        "language": args.language,
         "model_id": args.model_id,
         "model_revision": args.model_revision,
         "max_length": args.max_length,
         "dtype": str(dtype),
         "seed": args.seed,
         "weighting_mode": args.weighting_mode,
+        "include_a_score": args.include_a_score,
         "ngram_config": (
             asdict(token_weighter.config)
             if args.weighting_mode != "syntax"

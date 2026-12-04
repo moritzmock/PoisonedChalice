@@ -111,6 +111,15 @@ def main(argv=None):
         "logistic_internal_oof_auc": judge.internal_oof_auc,
         "logistic_coefficients": judge.logistic.coef_[0].tolist(),
         "logistic_intercept": float(judge.logistic.intercept_[0]),
+        "learned_fusions": {
+            name: {
+                "selected_c": judge.selected_cs[name],
+                "internal_oof_auc": judge.internal_oof_aucs[name],
+                "coefficients": judge.logistics[name].coef_[0].tolist(),
+                "intercept": float(judge.logistics[name].intercept_[0]),
+            }
+            for name in judge.logistics
+        },
         "calibration_inputs": {name: {"path": str(path), "sha256": sha256(path)}
                                for name, path in calibration_paths.items()},
         "validation_inputs": {name: {"path": str(path), "sha256": sha256(path)}

@@ -6,11 +6,54 @@ their source experiments:
 - **M1**: equal mean of selected n-gram-weighted StarCoder2 activation probes;
 - **M2**: the nonlinear probe over all 52 output/gradient signals, with the
   gradient-free forward-20 classifier as an efficiency variant;
-- **M3**: the Qwen2.5-0.5B LoRA semantic membership probability.
+- **M3**: the Qwen2.5-0.5B LoRA semantic membership probability. The primary
+  detector now uses 1,024-token head-tail truncation and LoRA on every linear
+  attention/MLP projection; this was the strongest Python ablation (AUC
+  0.8148 versus 0.6961 for M2 full).
 
 The primary fusion is deliberately small: convert each expert score to a
 percentile and take an equal mean. This follows the current M1 result, where
 learned stackers and dynamic gates underperformed equal averaging.
+
+## Full five-language ablation study
+
+`run_multilanguage_ablation.batch` runs one resumable A100 task for each public
+configuration: `Go`, `Java`, `Python`, `Ruby`, and `Rust`. Every task uses the
+same pinned dataset and StarCoder2 revisions and performs:
+
+1. complete M2 52-signal extraction on all train and validation rows;
+2. five-fold training-only M2 predictions plus every M2 feature ablation;
+3. full-training M1 code-ngram weighted activation scoring;
+4. all five M3 variants: head versus head-tail, 1,024 versus 2,048 tokens,
+   Q/V-only versus all-linear LoRA, and the OOF-M2-score combined detector;
+5. M4 standalone, leave-one-view-out, and M3-substitution fusion ablations.
+
+Every equal-mean pair/triple can also be evaluated with a TriMIA-style learned
+logistic fusion by supplying `--calibration-m1`, `--calibration-m2`, and
+`--calibration-m3` to the `multilanguage language` command. The three files
+must contain scores on a labeled, held-out portion of the training split for
+all experts and M3 variants. M4 fits each expert ECDF and selects logistic
+regularization with stratified cross-validation on those rows only, then
+freezes the transformation and coefficients before scoring validation. The
+learned methods use the corresponding mean method name plus `__linear`.
+Supplying only some calibration files is rejected; validation labels are never
+used to fit a fusion.
+
+Within-language percentile calibration never uses labels. Metrics use only
+visible validation labels, while all masked rows remain in prediction files.
+The dependent aggregation job reports pooled paired bootstrap intervals and
+macro mean/std/min/max across the five languages.
+
+```bash
+mkdir -p /data/users/momock/PoisonedChalice/data/logs
+ARRAY_JOB=$(sbatch --parsable M4_TriViewEnsemble/run_multilanguage_ablation.batch)
+sbatch --dependency=afterok:${ARRAY_JOB} \
+  M4_TriViewEnsemble/aggregate_multilanguage_ablation.batch
+```
+
+The stable output root is
+`/data/users/momock/PoisonedChalice/data/results/m4_multilanguage_ablation_2027`.
+Resubmitting the array resumes M2 extraction and completed M3 variants.
 
 ## Immediate saved-run exploration
 

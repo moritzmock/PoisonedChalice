@@ -1,0 +1,127 @@
+#!/bin/bash
+# Run the complete deployment-safe M4 experiment for Go, Java, Ruby, and Rust.
+# Submit as the declared four-task array; each task uses one A100 and one language.
+#SBATCH --job-name=PC-M4-Multi
+#SBATCH --output=PC-M4-Multi_%A_%a.out
+#SBATCH --error=PC-M4-Multi_%A_%a.err
+#SBATCH --array=0-3%4
+#SBATCH --partition=gpu-pre
+#SBATCH --account=ml-vuln
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=80G
+#SBATCH --time=0-03:00:00
+#SBATCH --gres=gpu:a100-sxm4-80gb:1
+
+set -euo pipefail
+
+LANGUAGES=(Go Java Ruby Rust)
+PC_LANGUAGE="${PC_LANGUAGE:-${LANGUAGES[${SLURM_ARRAY_TASK_ID:-0}]}}"
+case "$PC_LANGUAGE" in Go|Java|Ruby|Rust) ;; *) echo "Unsupported language: $PC_LANGUAGE" >&2; exit 2;; esac
+PC_LANGUAGE_SLUG="$(printf '%s' "$PC_LANGUAGE" | tr '[:upper:]' '[:lower:]')"
+
+PC_PROJECT_ROOT="${PC_PROJECT_ROOT:-/data/users/momock/PoisonedChalice}"
+PC_CODE_ROOT="${PC_CODE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}"
+PC_CODE_ROOT="$(cd -- "$PC_CODE_ROOT" && pwd)"
+PC_VENV_PATH="${PC_VENV_PATH:-${PC_PROJECT_ROOT}/env}"
+PC_HF_HOME="${PC_HF_HOME:-${PC_PROJECT_ROOT}/data/huggingface}"
+PC_ARRAY_ID="${SLURM_ARRAY_JOB_ID:-manual}"
+PC_OUTPUT_ROOT="${PC_OUTPUT_ROOT:-${PC_CODE_ROOT}/M4_TriViewEnsemble/deployable_judge/results/multilang_${PC_ARRAY_ID}/${PC_LANGUAGE_SLUG}}"
+PC_M2_RUN="${PC_OUTPUT_ROOT}/m2_extraction"
+
+[[ -f "$PC_VENV_PATH/bin/activate" ]] || { echo "Missing environment: $PC_VENV_PATH" >&2; exit 1; }
+mkdir -p "$PC_OUTPUT_ROOT" "$PC_HF_HOME"
+if ! type module >/dev/null 2>&1; then source /opt/share/modules/init/bash; fi
+module purge
+module load python/3.10.8-gcc-12.1.0-linux-ubuntu22.04-zen2
+module load cuda/11.8
+source "$PC_VENV_PATH/bin/activate"
+export HF_HOME="$PC_HF_HOME"
+export HF_DATASETS_CACHE="$PC_HF_HOME/datasets"
+export TOKENIZERS_PARALLELISM=false
+export PYTHONUNBUFFERED=1
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-8}"
+export OPENBLAS_NUM_THREADS="$OMP_NUM_THREADS"
+export MKL_NUM_THREADS="$OMP_NUM_THREADS"
+cd "$PC_CODE_ROOT"
+
+echo "Language=$PC_LANGUAGE output=$PC_OUTPUT_ROOT host=$(hostname) job=${SLURM_JOB_ID:-manual}"
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+
+# Extract the complete 52-signal target-model view for all train and validation rows.
+srun python -u M2_CalibratedMultiSignalAttack/extract_python.py \
+    --language "$PC_LANGUAGE" \
+    --dataset-id Poisoned-Chalice/ICSE-2027-public \
+    --dataset-revision 65da2b20d2460959d387bb4b54763f4cf0b6c022 \
+    --model-revision 733247c55e3f73af49ce8e9c7949bf14af205928 \
+    --output-dir "$PC_M2_RUN" --cache-dir "$PC_HF_HOME" \
+    --profile full --device cuda --dtype bfloat16
+
+# Create the training-only 80/20 base/calibration partition.
+if [[ ! -f "$PC_OUTPUT_ROOT/calibration_data/manifest.json" ]]; then
+    python -m M4_TriViewEnsemble.deployable_judge.prepare_calibration \
+        --source-train "$PC_M2_RUN/dataset/train.parquet" \
+        --output-dir "$PC_OUTPUT_ROOT/calibration_data" \
+        --folds 5 --calibration-fold 0 --seed 42
+fi
+
+# Full-training experts used only to score the untouched validation split.
+if [[ ! -f "$PC_OUTPUT_ROOT/validation_m1/final_evaluation_predictions.csv" ]]; then
+    srun python -u train_weighted_activation_probe.py \
+        --input-dir "$PC_M2_RUN/dataset" --language "$PC_LANGUAGE" \
+        --dataset-id Poisoned-Chalice/ICSE-2027-public \
+        --dataset-revision 65da2b20d2460959d387bb4b54763f4cf0b6c022 \
+        --model-id bigcode/starcoder2-3b \
+        --model-revision 733247c55e3f73af49ce8e9c7949bf14af205928 \
+        --train-per-class 10000 --eval-all-rows --max-length 1024 \
+        --candidate-layer-count 8 --top-k 5 --weighting-mode code-ngrams \
+        --device cuda --dtype bfloat16 --seed 42 \
+        --output-dir "$PC_OUTPUT_ROOT/validation_m1"
+fi
+if [[ ! -f "$PC_OUTPUT_ROOT/validation_m2/validation_predictions.csv" ]]; then
+    srun python -u -m M4_TriViewEnsemble.deployable_judge.train_m2_full \
+        --run-dir "$PC_M2_RUN" --output-dir "$PC_OUTPUT_ROOT/validation_m2" \
+        --device cuda --seed 42
+fi
+srun python -u M3_LORA/membership_lora.py \
+    --input-dir "$PC_M2_RUN/dataset" --language "$PC_LANGUAGE" \
+    --output-dir "$PC_OUTPUT_ROOT/validation_m3" \
+    --cache-dir "$PC_HF_HOME" --dtype bfloat16
+
+# Out-of-sample scores on held-out training rows fit the frozen judge.
+if [[ ! -f "$PC_OUTPUT_ROOT/calibration_m1/final_evaluation_predictions.csv" ]]; then
+    srun python -u train_weighted_activation_probe.py \
+        --input-dir "$PC_OUTPUT_ROOT/calibration_data" --language "$PC_LANGUAGE" \
+        --dataset-id Poisoned-Chalice/ICSE-2027-public \
+        --dataset-revision 65da2b20d2460959d387bb4b54763f4cf0b6c022 \
+        --model-id bigcode/starcoder2-3b \
+        --model-revision 733247c55e3f73af49ce8e9c7949bf14af205928 \
+        --train-per-class 10000 --eval-all-rows --max-length 1024 \
+        --candidate-layer-count 8 --top-k 5 --weighting-mode code-ngrams \
+        --device cuda --dtype bfloat16 --seed 42 \
+        --output-dir "$PC_OUTPUT_ROOT/calibration_m1"
+fi
+if [[ ! -f "$PC_OUTPUT_ROOT/calibration_m2/calibration_predictions.csv" ]]; then
+    srun python -u -m M4_TriViewEnsemble.deployable_judge.train_m2_calibration \
+        --run-dir "$PC_M2_RUN" \
+        --assignments "$PC_OUTPUT_ROOT/calibration_data/assignments.parquet" \
+        --output-dir "$PC_OUTPUT_ROOT/calibration_m2" --device cuda --seed 42
+fi
+srun python -u M3_LORA/membership_lora.py \
+    --input-dir "$PC_OUTPUT_ROOT/calibration_data" --language "$PC_LANGUAGE" \
+    --output-dir "$PC_OUTPUT_ROOT/calibration_m3" \
+    --cache-dir "$PC_HF_HOME" --dtype bfloat16
+
+if [[ ! -f "$PC_OUTPUT_ROOT/evaluation/validation_metrics.csv" ]]; then
+    python -u -m M4_TriViewEnsemble.deployable_judge.fit_and_evaluate \
+        --calibration-m1 "$PC_OUTPUT_ROOT/calibration_m1/final_evaluation_predictions.csv" \
+        --calibration-m2 "$PC_OUTPUT_ROOT/calibration_m2/calibration_predictions.csv" \
+        --calibration-m3 "$PC_OUTPUT_ROOT/calibration_m3/validation_predictions.csv" \
+        --validation-m1 "$PC_OUTPUT_ROOT/validation_m1/final_evaluation_predictions.csv" \
+        --validation-m2 "$PC_OUTPUT_ROOT/validation_m2/validation_predictions.csv" \
+        --validation-m3 "$PC_OUTPUT_ROOT/validation_m3/validation_predictions.csv" \
+        --output-dir "$PC_OUTPUT_ROOT/evaluation" --bootstrap 5000 --seed 42
+fi
+
+echo "Completed deployment-safe M4 experiment for $PC_LANGUAGE: $PC_OUTPUT_ROOT"

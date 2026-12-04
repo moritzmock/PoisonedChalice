@@ -70,6 +70,10 @@ explore/TOKEN_FREQUENCY.md
 !M3_LORA/*.py
 !M3_LORA/*.txt
 !M3_LORA/*.batch
+!M5_NegativeLossInput/
+!M5_NegativeLossInput/*.py
+!M5_NegativeLossInput/*.md
+!M5_NegativeLossInput/*.txt
 !M4_TriViewEnsemble/
 !M4_TriViewEnsemble/*.py
 !M4_TriViewEnsemble/*.md
