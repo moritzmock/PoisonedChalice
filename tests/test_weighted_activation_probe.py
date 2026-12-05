@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from weighted_activation_probe import (
+from NAP import (
     ActivationFeatureExtractor,
     ContentSplit,
     NgramWeightConfig,
@@ -20,7 +20,7 @@ from weighted_activation_probe import (
     make_content_disjoint_split,
     pool_activation_features,
 )
-from train_weighted_activation_probe import (
+from NAP.train import (
     build_token_weighter,
     load_labeled_split,
     parse_args,
@@ -301,7 +301,7 @@ class ProbeDataSplitTests(unittest.TestCase):
 
 class ExperimentRevisionTests(unittest.TestCase):
     def test_training_defaults_to_code_oriented_ngram_weights(self):
-        with patch("sys.argv", ["train_weighted_activation_probe.py"]):
+        with patch("sys.argv", ["NAP.train"]):
             args = parse_args()
 
         self.assertEqual(args.weighting_mode, "code-ngrams")
@@ -309,7 +309,7 @@ class ExperimentRevisionTests(unittest.TestCase):
     def test_training_accepts_every_public_language_configuration(self):
         for language in ("Go", "Java", "Python", "Ruby", "Rust"):
             with patch(
-                "sys.argv", ["train_weighted_activation_probe.py", "--language", language]
+                "sys.argv", ["NAP.train", "--language", language]
             ):
                 self.assertEqual(parse_args().language, language)
 
@@ -321,7 +321,7 @@ class ExperimentRevisionTests(unittest.TestCase):
                 "membership": ["non-member", "member"],
             }
         )
-        with patch("train_weighted_activation_probe.load_dataset") as loader:
+        with patch("NAP.train.load_dataset") as loader:
             loader.return_value.to_pandas.return_value = frame
             load_labeled_split(
                 "dataset/id", "dataset-commit", "train", language="Go"
@@ -357,7 +357,7 @@ class ExperimentRevisionTests(unittest.TestCase):
             }
         )
 
-        with patch("train_weighted_activation_probe.load_dataset") as loader:
+        with patch("NAP.train.load_dataset") as loader:
             loader.return_value.to_pandas.return_value = frame
             loaded = load_labeled_split("dataset/id", "dataset-commit", "train")
 
@@ -372,7 +372,7 @@ class ExperimentRevisionTests(unittest.TestCase):
             "content": ["x = 0", "x = 1", "x = 2"],
             "membership": ["non-member", "member", None],
         })
-        with patch("train_weighted_activation_probe.load_dataset") as loader:
+        with patch("NAP.train.load_dataset") as loader:
             loader.return_value.to_pandas.return_value = frame
             loaded = load_labeled_split(
                 "dataset/id", "dataset-commit", "validation", include_masked=True)

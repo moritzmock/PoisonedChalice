@@ -1,0 +1,189 @@
+{
+  "experiment": "Panel C experts and learned fusions with negative-loss input",
+  "languages": {
+    "Go": {
+      "curve": "artifacts/panel_c_nap_lsc_plus_roc/roc_data/go.csv",
+      "methods": {
+        "learned_logistic": {
+          "label": "TriMIA",
+          "roc_auc": 0.8304921968787515
+        },
+        "learned_m1_m2": {
+          "label": "NAP + MSP",
+          "roc_auc": 0.7839935974389756
+        },
+        "learned_m1_m3": {
+          "label": "NAP + LSC$^{+}$",
+          "roc_auc": 0.8332933173269308
+        },
+        "learned_m2_m3": {
+          "label": "MSP + LSC$^{+}$",
+          "roc_auc": 0.8047939175670268
+        },
+        "m1": {
+          "label": "NAP",
+          "roc_auc": 0.7807122849139656
+        },
+        "m2": {
+          "label": "MSP",
+          "roc_auc": 0.6371668667466986
+        },
+        "m3": {
+          "label": "LSC$^{+}$",
+          "roc_auc": 0.8233053221288515
+        }
+      },
+      "predictions": "artifacts/panel_c_nap_lsc_plus_roc/predictions/go.csv",
+      "visible_rows": 500
+    },
+    "Java": {
+      "curve": "artifacts/panel_c_nap_lsc_plus_roc/roc_data/java.csv",
+      "methods": {
+        "learned_logistic": {
+          "label": "TriMIA",
+          "roc_auc": 0.9162384953981593
+        },
+        "learned_m1_m2": {
+          "label": "NAP + MSP",
+          "roc_auc": 0.8772949179671868
+        },
+        "learned_m1_m3": {
+          "label": "NAP + LSC$^{+}$",
+          "roc_auc": 0.9150220088035215
+        },
+        "learned_m2_m3": {
+          "label": "MSP + LSC$^{+}$",
+          "roc_auc": 0.8973669467787115
+        },
+        "m1": {
+          "label": "NAP",
+          "roc_auc": 0.8761584633853541
+        },
+        "m2": {
+          "label": "MSP",
+          "roc_auc": 0.6648579431772709
+        },
+        "m3": {
+          "label": "LSC$^{+}$",
+          "roc_auc": 0.8938935574229692
+        }
+      },
+      "predictions": "artifacts/panel_c_nap_lsc_plus_roc/predictions/java.csv",
+      "visible_rows": 500
+    },
+    "Python": {
+      "curve": "artifacts/panel_c_nap_lsc_plus_roc/roc_data/python.csv",
+      "methods": {
+        "learned_logistic": {
+          "label": "TriMIA",
+          "roc_auc": 0.8462104841936775
+        },
+        "learned_m1_m2": {
+          "label": "NAP + MSP",
+          "roc_auc": 0.7930852340936375
+        },
+        "learned_m1_m3": {
+          "label": "NAP + LSC$^{+}$",
+          "roc_auc": 0.8461784713885554
+        },
+        "learned_m2_m3": {
+          "label": "MSP + LSC$^{+}$",
+          "roc_auc": 0.8303481392557023
+        },
+        "m1": {
+          "label": "NAP",
+          "roc_auc": 0.77968787515006
+        },
+        "m2": {
+          "label": "MSP",
+          "roc_auc": 0.6942376950780311
+        },
+        "m3": {
+          "label": "LSC$^{+}$",
+          "roc_auc": 0.8273149259703881
+        }
+      },
+      "predictions": "artifacts/panel_c_nap_lsc_plus_roc/predictions/python.csv",
+      "visible_rows": 500
+    },
+    "Ruby": {
+      "curve": "artifacts/panel_c_nap_lsc_plus_roc/roc_data/ruby.csv",
+      "methods": {
+        "learned_logistic": {
+          "label": "TriMIA",
+          "roc_auc": 0.8376310524209684
+        },
+        "learned_m1_m2": {
+          "label": "NAP + MSP",
+          "roc_auc": 0.8239935974389756
+        },
+        "learned_m1_m3": {
+          "label": "NAP + LSC$^{+}$",
+          "roc_auc": 0.8393517406962785
+        },
+        "learned_m2_m3": {
+          "label": "MSP + LSC$^{+}$",
+          "roc_auc": 0.7627370948379353
+        },
+        "m1": {
+          "label": "NAP",
+          "roc_auc": 0.8237454981992798
+        },
+        "m2": {
+          "label": "MSP",
+          "roc_auc": 0.6282913165266106
+        },
+        "m3": {
+          "label": "LSC$^{+}$",
+          "roc_auc": 0.7854741896758703
+        }
+      },
+      "predictions": "artifacts/panel_c_nap_lsc_plus_roc/predictions/ruby.csv",
+      "visible_rows": 500
+    },
+    "Rust": {
+      "curve": "artifacts/panel_c_nap_lsc_plus_roc/roc_data/rust.csv",
+      "methods": {
+        "learned_logistic": {
+          "label": "TriMIA",
+          "roc_auc": 0.847250900360144
+        },
+        "learned_m1_m2": {
+          "label": "NAP + MSP",
+          "roc_auc": 0.8122448979591836
+        },
+        "learned_m1_m3": {
+          "label": "NAP + LSC$^{+}$",
+          "roc_auc": 0.8461624649859943
+        },
+        "learned_m2_m3": {
+          "label": "MSP + LSC$^{+}$",
+          "roc_auc": 0.8197999199679873
+        },
+        "m1": {
+          "label": "NAP",
+          "roc_auc": 0.8081792717086834
+        },
+        "m2": {
+          "label": "MSP",
+          "roc_auc": 0.6156782713085234
+        },
+        "m3": {
+          "label": "LSC$^{+}$",
+          "roc_auc": 0.8381592637054822
+        }
+      },
+      "predictions": "artifacts/panel_c_nap_lsc_plus_roc/predictions/rust.csv",
+      "visible_rows": 500
+    }
+  },
+  "score_columns": [
+    "learned_m1_m3",
+    "learned_logistic",
+    "learned_m1_m2",
+    "learned_m2_m3",
+    "m1",
+    "m2",
+    "m3"
+  ]
+}

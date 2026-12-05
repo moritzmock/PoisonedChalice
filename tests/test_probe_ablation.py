@@ -3,8 +3,8 @@ import unittest
 import numpy as np
 from sklearn.metrics import roc_auc_score
 
-from weighted_activation_probe import ContentSplit, NgramTokenWeighter, NgramWeightConfig
-from weighted_activation_probe.ablation import (
+from NAP import ContentSplit, NgramTokenWeighter, NgramWeightConfig
+from NAP.ablation import (
     cross_fitted_linear_layer_scores,
     fit_dynamic_gate,
     fit_neural_probe_ensemble,

@@ -1,2 +1,0 @@
-# Required for token_ablation.py block parsing and comment_ablation.py.
-tree-sitter-language-pack==0.10.0
